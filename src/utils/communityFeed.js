@@ -1,5 +1,6 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase.js'
 import { getHumanErrorMessage, logAppError } from './appState.js'
+import { gymConfig } from '../config/gymConfig.js'
 
 const chileDateFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Santiago',
@@ -30,21 +31,15 @@ function toChileDateString(date = new Date()) {
   return chileDateFormatter.format(date)
 }
 
-function getMonthRangeChile(date = new Date()) {
-  const [year, month] = toChileDateString(date).split('-').map(Number)
-  const startDate = `${year}-${String(month).padStart(2, '0')}-01`
-  const endDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
-
-  return { startDate, endDate }
-}
-
 function mapWodRow(row) {
   if (!row) return null
 
   return {
+    ...row.training_details,
+    scaling: row.training_details?.scaling?.filter(plan => plan.items?.length) ?? [],
     id: row.id,
     date: row.date,
-    title: row.title || 'WOD KUPAN',
+    title: row.title || `WOD ${gymConfig.identity.name}`,
     warmup: splitLines(row.warmup),
     strength: splitLines(row.strength),
     workout: splitLines(row.workout),
@@ -63,7 +58,8 @@ export function formatChileDisplayDate(date = new Date()) {
 
 export function formatShortChileDate(value) {
   if (!value) return 'Sin fecha'
-  return shortDateFormatter.format(new Date(`${value}T00:00:00`))
+  const date = new Date(String(value).includes('T') ? value : `${String(value).slice(0,10)}T12:00:00Z`)
+  return Number.isNaN(date.getTime()) ? 'Sin fecha' : shortDateFormatter.format(date)
 }
 
 export async function loadTodaysWod() {
@@ -72,7 +68,7 @@ export async function loadTodaysWod() {
   }
 
   const today = toChileDateString()
-  const rpcResult = await supabase.rpc('get_public_todays_wod', { target_date: today })
+  const rpcResult = await supabase.rpc('get_public_todays_wod_v2', { target_date: today })
 
   if (!rpcResult.error) {
     const row = Array.isArray(rpcResult.data) ? rpcResult.data[0] : rpcResult.data
@@ -81,7 +77,7 @@ export async function loadTodaysWod() {
 
   const { data, error } = await supabase
     .from('wod')
-    .select('id, date, title, warmup, strength, workout, time_cap, notes, created_at, updated_at')
+    .select('id, date, title, warmup, strength, workout, time_cap, notes, training_details, created_at, updated_at')
     .eq('date', today)
     .maybeSingle()
 
@@ -93,132 +89,11 @@ export async function loadTodaysWod() {
   return { ok: true, wod: mapWodRow(data), today }
 }
 
-async function loadRanking() {
-  const { startDate, endDate } = getMonthRangeChile()
-  const rpcResult = await supabase.rpc('get_public_good_vibes_ranking', {
-    month_start: startDate,
-    month_end: endDate,
-  })
-
-  if (!rpcResult.error) return rpcResult.data ?? []
-
-  const { data, error } = await supabase
-    .from('reservations')
-    .select('profile_id, status, reservation_date')
-    .gte('reservation_date', startDate)
-    .lte('reservation_date', endDate)
-    .in('status', ['reserved', 'attended'])
-
-  if (error) throw error
-
-  const counts = new Map()
-  ;(data ?? []).forEach((reservation) => {
-    counts.set(reservation.profile_id, (counts.get(reservation.profile_id) ?? 0) + 1)
-  })
-
-  const profileIds = [...counts.keys()]
-  if (profileIds.length === 0) return []
-
-  const profilesResult = await supabase
-    .from('profiles')
-    .select('id, full_name')
-    .in('id', profileIds)
-
-  if (profilesResult.error) throw profilesResult.error
-
-  const names = new Map((profilesResult.data ?? []).map((profile) => [profile.id, profile.full_name]))
-  return profileIds
-    .map((profileId) => ({
-      profile_id: profileId,
-      full_name: names.get(profileId) ?? 'Atleta KUPAN',
-      reservations_count: counts.get(profileId) ?? 0,
-    }))
-    .sort((a, b) => b.reservations_count - a.reservations_count)
-    .slice(0, 10)
-}
-
-async function loadNews() {
-  const rpcResult = await supabase.rpc('get_public_box_news', { limit_count: 5 })
-  if (!rpcResult.error) return rpcResult.data ?? []
-
-  const { data, error } = await supabase
-    .from('community_posts')
-    .select('id, type, title, content, event_date, created_at')
-    .eq('active', true)
-    .order('created_at', { ascending: false })
-    .limit(5)
-
-  if (error) throw error
-  return data ?? []
-}
-
-async function loadRecentPrs() {
-  const rpcResult = await supabase.rpc('get_public_recent_prs', { limit_count: 5 })
-  if (!rpcResult.error) return rpcResult.data ?? []
-
-  const { data, error } = await supabase
-    .from('personal_records')
-    .select('id, profile_id, movement, value, unit, record_date, created_at')
-    .order('created_at', { ascending: false })
-    .limit(5)
-
-  if (error) throw error
-
-  const profileIds = [...new Set((data ?? []).map((record) => record.profile_id).filter(Boolean))]
-  if (profileIds.length === 0) return data ?? []
-
-  const profilesResult = await supabase
-    .from('profiles')
-    .select('id, full_name')
-    .in('id', profileIds)
-
-  if (profilesResult.error) throw profilesResult.error
-
-  const names = new Map((profilesResult.data ?? []).map((profile) => [profile.id, profile.full_name]))
-  return (data ?? []).map((record) => ({
-    ...record,
-    full_name: names.get(record.profile_id) ?? 'Atleta KUPAN',
-  }))
-}
-
-async function loadBirthdays() {
-  const { data, error } = await supabase.rpc('birthdays_this_month')
-  if (error) throw error
-
-  return (data ?? []).map((birthday) => ({
-    profile_id: birthday.profile_id,
-    full_name: birthday.full_name,
-    birth_day: birthday.birth_day,
-    birth_month: birthday.birth_month,
-  }))
-}
-
 export async function loadCommunityFeed() {
-  if (!isSupabaseConfigured || !supabase) {
-    return getFeedError('El servicio de datos aún no está disponible.')
-  }
-
-  const [birthdays, ranking, news, recentPrs] = await Promise.allSettled([
-    loadBirthdays(),
-    loadRanking(),
-    loadNews(),
-    loadRecentPrs(),
-  ])
-
-  const errors = [birthdays, ranking, news, recentPrs]
-    .filter((result) => result.status === 'rejected')
-    .map((result) => {
-      logAppError('community.feed_block', result.reason)
-      return getHumanErrorMessage(result.reason, 'Un bloque de comunidad no pudo actualizarse.')
-    })
-    .filter(Boolean)
-
-  return {
-    ok: errors.length === 0,
-    message: errors.length > 0 ? 'Algunos bloques no pudieron actualizarse. Mostramos la información disponible.' : '',
-    birthdays: birthdays.status === 'fulfilled' ? birthdays.value : [],
-    ranking: ranking.status === 'fulfilled' ? ranking.value : [],
-    news: news.status === 'fulfilled' ? news.value : [],
-    recentPrs: recentPrs.status === 'fulfilled' ? recentPrs.value : [],
-  }
+  if (!isSupabaseConfigured || !supabase) return getFeedError('El servicio de datos aún no está disponible.')
+  const { data: session } = await supabase.auth.getSession()
+  if (!session?.session) return { ok: false, message: 'Inicia sesión para ver Comunidad.', birthdays: [], ranking: [], news: [], recentPrs: [] }
+  const { data, error } = await supabase.rpc('get_member_community_feed')
+  if (error) return getFeedError('No pudimos actualizar Comunidad. Intenta nuevamente.')
+  return { ok: true, message: '', birthdays: data?.birthdays ?? [], ranking: data?.ranking ?? [], news: data?.news ?? [], recentPrs: data?.records ?? [] }
 }

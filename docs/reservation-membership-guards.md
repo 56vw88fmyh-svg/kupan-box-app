@@ -11,3 +11,7 @@ Migraciones: `20261125120000_reservation_membership_guards.sql` y `2026112512100
 Validación local: `npm run check`, `npm test` (incluye PostgreSQL embebido con PGlite), y las pruebas E2E públicas y de accesibilidad. PGlite ejecuta las funciones reales; solo sustituye la infraestructura de cron por una tabla de prueba. No acredita por sí solo concurrencia de conexiones ni el reloj real de producción.
 
 Verificar en Supabase los privilegios de INSERT/EXECUTE, `cron.job`, `cron.job_run_details` y la función de avisos. Las pruebas remotas transaccionales deben terminar con ROLLBACK y no conservar cambios de membresías ni reservas.
+
+La interfaz 2.2.5 conserva la base de producción 2.2.4 (`fbb4c36`, documentación de release `5476df4`) y actualiza el worker a `v20261125-membership-guards` para ofrecer la actualización a instalaciones existentes. Main incorpora esa release para que los despliegues automáticos mantengan sus funciones.
+
+Verificación en Supabase: 14 escenarios aprobados dentro de BEGIN/ROLLBACK (alumno/coach: vencido, sin tokens, impago, fecha posterior a la vigencia y reserva válida; avisos de 7/3/1 días y vencimiento con deduplicación). Al no existir cuentas coach activas, se simuló ese rol con una modificación no confirmada que también se revirtió. Se comprobaron los privilegios de API, el cron activo y se registraron ambas versiones de migración. Una primera ejecución real generó los avisos pendientes.

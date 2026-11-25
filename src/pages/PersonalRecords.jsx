@@ -1,3 +1,6 @@
+import { captureFormSave } from '../utils/formProtection.js'
+import { formatRecordValue as formatValue } from '../utils/displayFormats.js'
+import { parseTimeToSeconds } from '../utils/workoutResults.js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, LoadingState, useToast } from '../components/ui/index.js'
 import {
@@ -52,28 +55,6 @@ function parsePositiveNumber(value) {
   return Number.isFinite(number) && number >= 0 ? number : null
 }
 
-function parseTimeToSeconds(value) {
-  const text = normalizeName(value)
-  if (!text) return null
-  const parts = text.split(':').map(Number)
-  if (parts.length === 1) return parsePositiveNumber(parts[0])
-  if (parts.length === 2 && parts.every(Number.isFinite)) return parts[0] * 60 + parts[1]
-  if (parts.length === 3 && parts.every(Number.isFinite)) return parts[0] * 3600 + parts[1] * 60 + parts[2]
-  return null
-}
-
-function formatTime(seconds) {
-  const total = Math.max(Number(seconds) || 0, 0)
-  const minutes = Math.floor(total / 60)
-  const rest = total % 60
-  return `${minutes}:${String(rest).padStart(2, '0')}`
-}
-
-function formatValue(record) {
-  if (record.unit === 'tiempo') return formatTime(record.time_seconds ?? record.value)
-  if (record.rounds !== null && record.rounds !== undefined) return `${record.rounds} rondas + ${record.reps ?? 0} reps`
-  return `${Number(record.value).toLocaleString('es-CL')} ${record.unit}`
-}
 
 function getCategoryForMovement(movement) {
   const normalized = normalizeName(movement).toLowerCase()
@@ -102,10 +83,11 @@ function groupRecords(records) {
 
   return [...groups.values()].map((group) => {
     const history = [...group.history].sort((a, b) => new Date(`${b.record_date}T00:00:00`) - new Date(`${a.record_date}T00:00:00`))
-    const best = history.reduce((current, item) => (compareRecords(item, current) < 0 ? item : current), null)
-    const previousBest = history.filter((item) => item.id !== best.id).reduce((current, item) => (compareRecords(item, current) < 0 ? item : current), null)
+    const legacyWorkout = /^WOD:/i.test(group.movement)
+    const best = legacyWorkout ? history[0] : history.reduce((current, item) => (compareRecords(item, current) < 0 ? item : current), null)
+    const previousBest = legacyWorkout ? null : history.filter((item) => item.id !== best.id).reduce((current, item) => (compareRecords(item, current) < 0 ? item : current), null)
     const category = getCategoryForMovement(group.movement)
-    return { ...group, best, category, history, previousBest, trend: previousBest ? compareRecords(best, previousBest) < 0 ? 'up' : 'same' : 'new' }
+    return { ...group, legacyWorkout, best, category, history, previousBest, trend: previousBest ? compareRecords(best, previousBest) < 0 ? 'up' : 'same' : 'new' }
   }).sort((a, b) => a.movement.localeCompare(b.movement))
 }
 
@@ -125,7 +107,7 @@ function buildPayload(formData) {
   if (formData.resultType === 'rounds_reps') {
     const rounds = parsePositiveNumber(formData.rounds)
     const reps = parsePositiveNumber(formData.reps || 0)
-    if (rounds === null || reps === null) return { ok: false, message: 'Ingresa rondas y repeticiones válidas.' }
+    if (rounds === null || reps === null || !Number.isSafeInteger(rounds) || !Number.isSafeInteger(reps) || rounds + reps <= 0) return { ok: false, message: 'Ingresa rondas y repeticiones válidas.' }
     return { ok: true, payload: { ...base, value: rounds, unit: 'reps', rounds, reps } }
   }
 
@@ -233,7 +215,7 @@ function RecordCard({ group, onOpen }) {
             <p className="mt-1 text-sm text-text-muted">{formatDate(group.best.record_date)}</p>
           </div>
           <Badge state={group.trend === 'up' ? 'success' : group.trend === 'new' ? 'available' : 'neutral'}>
-            {group.trend === 'up' ? 'Mejorando' : group.trend === 'new' ? 'Nuevo' : 'Estable'}
+            {group.legacyWorkout ? 'Histórico' : group.trend === 'up' ? 'Mejorando' : group.trend === 'new' ? 'Nuevo' : 'Estable'}
           </Badge>
         </div>
       </Card>
@@ -342,6 +324,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
 
   async function handleSubmit(event) {
     event.preventDefault()
+    const acknowledgeSave = captureFormSave(event.currentTarget)
     const input = buildPayload(formData)
     if (!input.ok) {
       setMessage(input.message)
@@ -362,6 +345,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
       ? current.map((record) => (record.id === result.record.id ? result.record : record))
       : [result.record, ...current]))
     showToast({ type: 'success', title: 'Guardado correctamente', description: result.message })
+    acknowledgeSave()
     resetForm()
   }
 
@@ -374,7 +358,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
       resultType: record.rounds !== null && record.rounds !== undefined ? 'rounds_reps' : getDefaultResultType(record.unit),
       unit: record.unit,
       value: record.unit === 'tiempo' || record.rounds !== null && record.rounds !== undefined ? '' : String(record.value),
-      time: record.unit === 'tiempo' ? formatTime(record.time_seconds ?? record.value) : '',
+      time: record.unit === 'tiempo' ? formatValue({ ...record, unit: 'tiempo' }) : '',
       rounds: record.rounds ?? '',
       reps: record.reps ?? '',
       recordDate: record.record_date,
@@ -409,7 +393,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
       <div className="space-y-6 pb-24 md:pb-8">
         <Card as="section" variant="elevated" className="p-5">
           <Badge state="neutral">Mis PR</Badge>
-          <h1 className="mt-4 text-3xl font-black leading-tight text-text-primary">Inicia sesión para registrar tus marcas.</h1>
+          <h2 className="mt-4 text-3xl font-black leading-tight text-text-primary">Inicia sesión para registrar tus marcas.</h2>
           <p className="mt-3 text-base leading-7 text-text-secondary">Tus PR son personales y se guardan de forma segura para que no desaparezcan al actualizar la app.</p>
           <Button type="button" className="mt-5" fullWidth onClick={() => setActivePage('login')}>Iniciar sesión</Button>
         </Card>
@@ -422,7 +406,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
       <Card as="section" variant="elevated" className="overflow-hidden p-0">
         <div className="border-b border-border-default bg-bg-secondary p-5">
           <Badge state="neutral">Récords personales</Badge>
-          <h1 className="mt-4 text-3xl font-black leading-tight text-text-primary sm:text-4xl">Tus marcas quedan guardadas.</h1>
+          <h2 className="mt-4 text-3xl font-black leading-tight text-text-primary sm:text-4xl">Tus marcas quedan guardadas.</h2>
           <p className="mt-3 text-base leading-7 text-text-secondary">Tus datos guardados son la fuente principal. Si la conexión falla, mantenemos visible la última información válida y puedes reintentar.</p>
         </div>
         <div className="grid grid-cols-3 border-b border-border-default">
@@ -501,7 +485,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
         {selectedHistory ? (
           <div className="space-y-4">
             <Card variant="selected" className="p-4">
-              <p className="text-sm font-semibold text-text-secondary">Récord actual</p>
+              <p className="text-sm font-semibold text-text-secondary">{selectedHistory.legacyWorkout ? 'Último resultado histórico · nivel sin verificar' : 'Récord actual'}</p>
               <p className="mt-1 text-3xl font-black text-kupan-flame">{formatValue(selectedHistory.best)}</p>
               <p className="mt-1 text-sm text-text-muted">{formatDate(selectedHistory.best.record_date)}</p>
               {selectedHistory.best.notes ? <p className="mt-3 text-sm leading-6 text-text-secondary">{selectedHistory.best.notes}</p> : null}

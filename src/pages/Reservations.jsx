@@ -1,3 +1,4 @@
+/* global URLSearchParams */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, LoadingState, useToast } from '../components/ui/index.js'
 import {
@@ -11,6 +12,8 @@ import {
 import { getChileDateKey, getChileDateTime } from '../utils/chileDateTime.js'
 import { formatCoachName } from '../utils/coachName.js'
 import { getCancellationPolicy, getMembershipReservationAccess } from '../utils/reservationPolicy.js'
+import { gymConfig } from '../config/gymConfig.js'
+import { formatScheduleTime, getScheduleEndTime, isOpenAccessSchedule, isUnlimitedSchedule } from '../utils/classSchedule.js'
 
 const CHILE_TIME_ZONE = 'America/Santiago'
 const dayNames = ['', 'Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado', 'Domingo']
@@ -54,15 +57,6 @@ function parseLocalClassDateTime(reservationDate, time) {
   return getChileDateTime(reservationDate, time)
 }
 
-function formatMembershipDate(date) {
-  if (!date) return 'Sin fecha'
-  return new Intl.DateTimeFormat('es-CL', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: CHILE_TIME_ZONE,
-  }).format(new Date(`${date}T00:00:00`))
-}
 
 function getDurationLabel(item) {
   const duration = item.durationMinutes ?? item.duration_minutes ?? item.duration
@@ -72,15 +66,17 @@ function getDurationLabel(item) {
 }
 
 function getSpots(item) {
+  if (isUnlimitedSchedule(item)) return { capacity: null, available: null, occupied: null, unlimited: true }
   const maxSpots = Number(item.maxSpots ?? item.max_spots ?? 0)
   const available = Math.max(Number(item.spots ?? item.available_spots ?? 0), 0)
   const capacity = maxSpots > 0 ? maxSpots : available
   const occupied = Math.max(capacity - available, 0)
-  return { capacity, available, occupied }
+  return { capacity, available, occupied, unlimited: false }
 }
 
 function getClassViewState(item, now = new Date()) {
-  const classDateTime = parseLocalClassDateTime(item.reservationDate, item.time)
+  const boundaryTime = isOpenAccessSchedule(item) && getScheduleEndTime(item) ? getScheduleEndTime(item) : item.time
+  const classDateTime = parseLocalClassDateTime(item.reservationDate, boundaryTime)
   const isPastOrInProgress = classDateTime ? classDateTime <= now : false
   const rawStatus = String(item.status ?? item.class_status ?? '').toLowerCase()
 
@@ -104,61 +100,22 @@ function getClassViewState(item, now = new Date()) {
     return { key: 'full', label: 'Clase completa', badge: 'full', action: 'none' }
   }
 
-  return { key: 'available', label: 'Cupos disponibles', badge: 'available', action: 'reserve' }
+  return isOpenAccessSchedule(item)
+    ? { key: 'available', label: 'Acceso abierto', badge: 'available', action: 'reserve' }
+    : { key: 'available', label: 'Cupos disponibles', badge: 'available', action: 'reserve' }
 }
 
 function getClassKey(item) {
   return `${item.classScheduleId}-${item.reservationDate}`
 }
 
-function PlanStatusCard({ currentUser, hasActiveMembership, membership, remainingTokens, isLoading }) {
-  const isUnlimitedPlan = Boolean(membership?.is_unlimited)
-  const planName = membership?.plan?.name ?? membership?.plan_name ?? 'Plan KUPAN'
-  const expiresAt = membership?.end_date ?? membership?.expires_at
-  const { hasTokens } = getMembershipReservationAccess({ membership, remainingTokens })
-
-  return (
-    <Card variant="standard" className="p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-text-muted">Tu acceso</p>
-          <h2 className="mt-1 text-lg font-black text-text-primary">
-            {isLoading
-              ? 'Actualizando plan...'
-              : !currentUser
-                ? 'Inicia sesión para reservar'
-                : hasActiveMembership
-                  ? planName
-                  : 'Sin plan activo'}
-          </h2>
-        </div>
-        <Badge status={hasActiveMembership && hasTokens ? 'success' : 'warning'}>
-          {hasActiveMembership ? (hasTokens ? 'Listo para reservar' : 'Sin tokens') : 'Revisar plan'}
-        </Badge>
-      </div>
-      {currentUser ? (
-        <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
-          <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
-            <p className="text-xs text-text-muted">Tokens</p>
-            <p className="mt-1 font-black text-text-primary">{hasActiveMembership ? (isUnlimitedPlan ? 'Full' : remainingTokens ?? 0) : '-'}</p>
-          </div>
-          <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
-            <p className="text-xs text-text-muted">Vence</p>
-            <p className="mt-1 font-black text-text-primary">{hasActiveMembership ? formatMembershipDate(expiresAt) : 'Sin fecha'}</p>
-          </div>
-          <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
-            <p className="text-xs text-text-muted">Estado</p>
-            <p className="mt-1 font-black text-text-primary">{hasActiveMembership && hasTokens ? 'Activo' : 'Bloqueado'}</p>
-          </div>
-        </div>
-      ) : null}
-      {currentUser && (!hasActiveMembership || !hasTokens) ? (
-        <p className="mt-3 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm font-semibold text-text-secondary">
-          Para reservar necesitas un plan activo y cupos disponibles. Si ya pagaste, pide revisión en recepción.
-        </p>
-      ) : null}
-    </Card>
-  )
+function PlanStatusCard({ currentUser, hasActiveMembership, membership, remainingTokens, isLoading, onPlan }) {
+  if (!currentUser) return null
+  const unlimited = Boolean(membership?.is_unlimited ?? membership?.plan?.is_unlimited)
+  return <Card className="flex flex-wrap items-center justify-between gap-2 p-3">
+    <p className="text-sm text-white/85">{isLoading ? 'Consultando plan…' : hasActiveMembership ? `${membership?.plan?.name ?? membership?.plan_name ?? 'Plan activo'} · ${unlimited ? 'Sin descuento de clases' : `${remainingTokens ?? '—'} clases disponibles`}` : 'Necesitas un plan activo para reservar.'}</p>
+    <Button variant="tertiary" size="sm" onClick={onPlan}>Ver mi plan</Button>
+  </Card>
 }
 
 function WeekSelector({ weekDays, selectedDateKey, onSelect }) {
@@ -174,14 +131,14 @@ function WeekSelector({ weekDays, selectedDateKey, onSelect }) {
               aria-pressed={isSelected}
               aria-label={`Ver clases de ${day.label}`}
               onClick={() => onSelect(day.dateKey)}
-              className={`min-h-20 min-w-[4.75rem] rounded-2xl border px-3 py-3 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-red ${
+              className={`min-h-16 min-w-[3.75rem] rounded-xl border px-2 py-2 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-red ${
                 isSelected
                   ? 'border-brand-red bg-brand-red text-white shadow-[0_0_0_3px_rgba(240,68,68,.18)]'
                   : 'border-border-default bg-bg-card text-text-secondary hover:border-border-strong hover:bg-bg-elevated hover:text-text-primary'
               }`}
             >
               <span className="block text-xs font-black uppercase tracking-[0.12em]">{day.short}</span>
-              <span className="mt-1 block text-2xl font-black leading-none">{day.number}</span>
+              <span className="mt-1 block text-xl font-black leading-none">{day.number}</span>
               <span className="mt-1 block text-[0.68rem] font-bold uppercase opacity-80">{day.month}</span>
               {isSelected ? <span className="mx-auto mt-2 block h-1.5 w-8 rounded-full bg-white" /> : null}
             </button>
@@ -200,13 +157,14 @@ function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMem
   const isProcessing = processingKey === classKey
   const { hasTokens, canReserve: membershipAllowsReservation } = getMembershipReservationAccess({ membership, remainingTokens, reservationDate: item.reservationDate })
   const canReserve = status.action === 'reserve' && currentUser && hasActiveMembership && membershipAllowsReservation
-  const progress = spots.capacity > 0 ? Math.min((spots.occupied / spots.capacity) * 100, 100) : 0
+  const progress = !spots.unlimited && spots.capacity > 0 ? Math.min((spots.occupied / spots.capacity) * 100, 100) : 0
+  const timeLabel = item.timeLabel || formatScheduleTime(item)
 
   return (
     <Card variant={status.key === 'reserved' ? 'selected' : 'interactive'} className="p-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-3xl font-black leading-none text-text-primary">{item.time}</p>
+          <p className="text-3xl font-black leading-none text-text-primary">{timeLabel}</p>
           <h3 className="mt-2 text-lg font-black text-text-primary">{item.name}</h3>
           <p className="mt-1 text-sm text-text-secondary">Coach {formatCoachName(item.coach)}</p>
           <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold text-text-muted">
@@ -218,20 +176,38 @@ function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMem
         <Badge status={status.badge}>{status.label}</Badge>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
-        <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
-          <p className="text-text-muted">Ocupados</p>
-          <p className="mt-1 text-xl font-black text-text-primary">{spots.occupied}/{spots.capacity || '-'}</p>
+      {spots.unlimited ? (
+        <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
+          <div className="rounded-xl border border-brand-red/25 bg-brand-red/10 p-3">
+            <p className="text-text-muted">Modalidad</p>
+            <p className="mt-1 text-lg font-black text-text-primary">Acceso abierto</p>
+          </div>
+          <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
+            <p className="text-text-muted">Cupos</p>
+            <p className="mt-1 text-lg font-black text-text-primary">Sin límite</p>
+          </div>
+          <p className="col-span-2 text-sm font-semibold leading-6 text-text-secondary">
+            Puedes llegar en cualquier momento dentro de este rango. La reserva registra tu acceso y no se bloquea por capacidad.
+          </p>
         </div>
-        <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
-          <p className="text-text-muted">Disponibles</p>
-          <p className="mt-1 text-xl font-black text-text-primary">{spots.available}</p>
-        </div>
-      </div>
+      ) : (
+        <>
+          <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
+            <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
+              <p className="text-text-muted">Ocupados</p>
+              <p className="mt-1 text-xl font-black text-text-primary">{spots.occupied}/{spots.capacity || '-'}</p>
+            </div>
+            <div className="rounded-xl border border-border-default bg-bg-secondary p-3">
+              <p className="text-text-muted">Disponibles</p>
+              <p className="mt-1 text-xl font-black text-text-primary">{spots.available}</p>
+            </div>
+          </div>
 
-      <div className="mt-4 h-2 overflow-hidden rounded-full bg-bg-elevated" aria-hidden="true">
-        <div className="h-full rounded-full bg-brand-red transition-all" style={{ width: `${progress}%` }} />
-      </div>
+          <div className="mt-4 h-2 overflow-hidden rounded-full bg-bg-elevated" aria-hidden="true">
+            <div className="h-full rounded-full bg-brand-red transition-all" style={{ width: `${progress}%` }} />
+          </div>
+        </>
+      )}
 
       <div className="mt-4">
         {status.action === 'reserve' ? (
@@ -244,7 +220,7 @@ function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMem
             disabled={isProcessing || (Boolean(currentUser) && !canReserve)}
             onClick={() => onReserve(item)}
           >
-            {!currentUser ? 'Iniciar sesión' : !hasActiveMembership ? 'Plan requerido' : !hasTokens ? 'Sin tokens' : !membershipAllowsReservation ? 'Plan no vigente para esta fecha' : 'Reservar'}
+            {!currentUser ? 'Iniciar sesión' : !hasActiveMembership ? 'Plan requerido' : !hasTokens ? 'Sin tokens' : !membershipAllowsReservation ? 'Plan no vigente para esta fecha' : spots.unlimited ? 'Reservar acceso' : 'Reservar'}
           </Button>
         ) : null}
         {status.action === 'cancel' ? (
@@ -291,7 +267,7 @@ function ReservationList({ reservations, onCancel, processingKey }) {
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.16em] text-text-muted">{item.day} · {formatReservationDate(item.reservationDate)}</p>
                 <h3 className="mt-1 font-black text-text-primary">{item.name}</h3>
-                <p className="mt-1 text-sm text-text-secondary">{item.time} · Coach {item.coach || 'KUPAN'}</p>
+                <p className="mt-1 text-sm text-text-secondary">{item.timeLabel || formatScheduleTime(item)} · Coach {item.coach || gymConfig.identity.name}</p>
               </div>
               <Button type="button" variant="tertiary" size="sm" disabled={processingKey === classKey} onClick={() => onCancel(item)}>
                 Cancelar
@@ -315,7 +291,8 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
   const [remainingTokens, setRemainingTokens] = useState(null)
   const [isLoading, setIsLoading] = useState(false)
   const [reservationMessage, setReservationMessage] = useState('')
-  const [selectedDateKey, setSelectedDateKey] = useState(weekDays[0]?.dateKey ?? getChileDateKey())
+  const [availabilityLoaded, setAvailabilityLoaded] = useState(false)
+  const [selectedDateKey, setSelectedDateKey] = useState(() => { const requested = new URLSearchParams(window.location.search).get('date'); return weekDays.some(day => day.dateKey === requested) ? requested : weekDays[0]?.dateKey ?? getChileDateKey() })
   const [processingClassKey, setProcessingClassKey] = useState('')
   const [cancelTarget, setCancelTarget] = useState(null)
 
@@ -323,11 +300,13 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
   const filteredClasses = availableClasses
     .filter((classItem) => classItem.dayId === selectedDay?.dayId)
     .sort((a, b) => String(a.time).localeCompare(String(b.time)))
-  const totalSpots = filteredClasses.reduce((sum, item) => sum + getSpots(item).available, 0)
+  const hasOpenAccess = filteredClasses.some(isUnlimitedSchedule)
+  const totalSpots = filteredClasses.reduce((sum, item) => sum + (getSpots(item).available ?? 0), 0)
   const reservationByClassKey = useMemo(() => new Map(userActiveReservations.map((reservation) => [getClassKey(reservation), reservation])), [userActiveReservations])
   const waitlistByClassKey = useMemo(() => new Map(activeWaitlist.map((entry) => [`${entry.class_schedule_id}-${entry.reservation_date}`, entry])), [activeWaitlist])
 
   const refreshReservations = useCallback(async () => {
+    if (!currentUser?.id) { setAvailableClasses([]); setUserActiveReservations([]); setAvailabilityLoaded(false); setIsLoading(false); setReservationMessage(''); return }
     setIsLoading(true)
     const result = await loadReservationData(currentUser?.id)
     setIsLoading(false)
@@ -337,6 +316,7 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
       return
     }
 
+    setAvailabilityLoaded(true)
     setAvailableClasses(result.classes)
     setUserActiveReservations(result.reservations.map((reservation) => ({
       id: reservation.id,
@@ -348,15 +328,19 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
       day: reservation.class_schedule?.day_of_week ? dayNames[reservation.class_schedule.day_of_week] : '',
       block: reservation.class_schedule?.time && Number(reservation.class_schedule.time.slice(0, 2)) < 12 ? 'AM' : 'PM',
       time: reservation.class_schedule?.time?.slice(0, 5) ?? '',
-      name: reservation.class_schedule?.class_name ?? 'Clase KUPAN',
-      coach: reservation.class_schedule?.coach ?? 'Coach KUPAN',
+      endTime: reservation.class_schedule?.end_time?.slice(0, 5) ?? '',
+      timeLabel: formatScheduleTime(reservation.class_schedule),
+      name: reservation.class_schedule?.class_name ?? `Clase ${gymConfig.identity.name}`,
+      coach: reservation.class_schedule?.coach ?? `Coach ${gymConfig.identity.name}`,
+      isOpenAccess: Boolean(reservation.class_schedule?.is_open_access),
+      unlimitedCapacity: Boolean(reservation.class_schedule?.unlimited_capacity),
       isReserved: reservation.status === 'reserved',
     })))
     setMembership(result.membership)
     setHasActiveMembership(result.hasActiveMembership)
     setRemainingTokens(result.remainingTokens)
     setActiveWaitlist(result.waitlist ?? [])
-    setReservationMessage('')
+    setReservationMessage(result.warning ?? '')
   }, [currentUser?.id])
 
   useEffect(() => {
@@ -406,7 +390,7 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
     showToast({
       type: 'success',
       title: 'Reserva confirmada',
-      description: `${classItem.name} a las ${classItem.time} quedó guardada en tu agenda.`,
+      description: `${classItem.name} · ${classItem.timeLabel || formatScheduleTime(classItem)} quedó guardado en tu agenda.`,
     })
     await refreshReservations()
     setProcessingClassKey('')
@@ -475,50 +459,43 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
   }) : null
 
   return (
-    <div className="space-y-6 pb-24 md:pb-8">
+    <div className="space-y-4 pb-24 md:pb-8">
       <section className="space-y-3">
-        <p className="text-xs font-black uppercase tracking-[0.2em] text-brand-red">Reservas</p>
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="k-display text-4xl font-black leading-none text-text-primary sm:text-5xl">Reserva tu próxima clase</h1>
-            <p className="mt-2 max-w-2xl text-base leading-7 text-text-secondary">
-              Elige el día, revisa cupos reales y toma tu clase en un solo paso.
+            <h2 className="k-display text-2xl font-bold leading-tight text-text-primary sm:text-3xl">Reserva tu próxima clase</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">
+              {gymConfig.id === 'kupan' ? 'CrossFit y Hybrid · hasta 10 cupos por clase.' : 'Elige un día y un horario disponible.'}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:min-w-60">
-            <Card variant="standard" className="p-3 text-center">
-              <p className="text-2xl font-black text-text-primary">{filteredClasses.length}</p>
-              <p className="text-xs font-bold text-text-muted">clases</p>
-            </Card>
-            <Card variant="standard" className="p-3 text-center">
-              <p className="text-2xl font-black text-success">{totalSpots}</p>
-              <p className="text-xs font-bold text-text-muted">cupos</p>
-            </Card>
-          </div>
+          <p className="text-sm text-white/75" role="status">{isLoading || !availabilityLoaded || reservationMessage ? 'Disponibilidad por confirmar' : `${filteredClasses.length} clases · ${hasOpenAccess ? 'acceso abierto' : `${totalSpots} cupos disponibles`}`}</p>
         </div>
       </section>
 
-      <PlanStatusCard
+      {currentUser && (availabilityLoaded || isLoading) ? <PlanStatusCard
         currentUser={currentUser}
         hasActiveMembership={hasActiveMembership}
         membership={membership}
         remainingTokens={remainingTokens}
         isLoading={isLoading}
-      />
+        onPlan={() => setActivePage('my-plan')}
+      /> : null}
 
+      {!currentUser ? <Card className="p-5"><h2 className="text-xl font-black text-white">Inicia sesión para consultar disponibilidad y reservar</h2><Button className="mt-4" onClick={() => setActivePage('login')}>Iniciar sesión</Button></Card> : null}
       <section className="space-y-4">
-        <WeekSelector weekDays={weekDays} selectedDateKey={selectedDateKey} onSelect={setSelectedDateKey} />
+        <WeekSelector weekDays={weekDays} selectedDateKey={selectedDateKey} onSelect={date => { setSelectedDateKey(date); setActivePage('reservations',{date}) }} />
 
-        {isLoading ? <LoadingState title="Cargando horarios" description="Estamos revisando cupos reales desde KUPAN." /> : null}
+        {isLoading ? <LoadingState title="Cargando horarios" description={`Estamos revisando cupos reales desde ${gymConfig.identity.name}.`} /> : null}
 
         {reservationMessage ? (
           <ErrorState title="Atencion" description={reservationMessage} actionLabel="Actualizar cupos" onAction={refreshReservations} />
         ) : null}
 
-        {!isLoading && !reservationMessage && filteredClasses.length === 0 ? (
+        {currentUser && availabilityLoaded && !isLoading && !reservationMessage && filteredClasses.length === 0 ? (
           <EmptyState
-            title="No hay clases programadas para este día."
-            description="Puedes revisar otro día de la semana para encontrar el mejor horario."
+            title={gymConfig.id === 'kupan' && selectedDay?.dayId === '6' ? 'Hybrid y CrossFit: horarios por definir' : 'No hay clases programadas para este día.'}
+            description={gymConfig.id === 'kupan' && selectedDay?.dayId === '6' ? 'Sábado: máximo 10 cupos por clase. Las reservas estarán disponibles cuando se publiquen los horarios.' : 'Puedes revisar otro día de la semana para encontrar el mejor horario.'}
           />
         ) : null}
 
@@ -548,14 +525,14 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
           <p className="text-xs font-black uppercase tracking-[0.2em] text-text-muted">Mis reservas</p>
           <h2 className="mt-1 text-2xl font-black text-text-primary">Tu agenda</h2>
         </div>
-        <ReservationList reservations={userActiveReservations} onCancel={requestCancel} processingKey={processingClassKey} />
+        {currentUser && availabilityLoaded && !reservationMessage ? <ReservationList reservations={userActiveReservations} onCancel={requestCancel} processingKey={processingClassKey} /> : <p className="text-sm text-white/70">{!currentUser ? 'Inicia sesión para ver tu agenda.' : reservationMessage ? 'No pudimos confirmar tu agenda.' : 'Cargando tu agenda…'}</p>}
       </section>
 
       <Dialog
         isOpen={Boolean(cancelTarget)}
         onClose={() => setCancelTarget(null)}
         title="Cancelar reserva"
-        description={cancelTarget ? `¿Cancelar tu reserva de ${cancelTarget.name} a las ${cancelTarget.time}?` : ''}
+        description={cancelTarget ? `¿Cancelar tu reserva de ${cancelTarget.name} en el horario ${cancelTarget.timeLabel || formatScheduleTime(cancelTarget)}?` : ''}
         isDestructive
       >
         {cancelPolicy?.valid ? (

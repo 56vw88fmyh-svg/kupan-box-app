@@ -1,5 +1,8 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase.js'
+import { gymConfig } from '../config/gymConfig.js'
 import { getHumanErrorMessage, logAppError } from './appState.js'
+import { formatScheduleTime, getScheduleEndTime, isOpenAccessSchedule, isUnlimitedSchedule } from './classSchedule.js'
+import { ENHANCED_SCHEDULE_FIELDS, isMissingOptionalScheduleColumn, LEGACY_SCHEDULE_FIELDS } from './scheduleCompatibility.js'
 
 const dayNames = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 
@@ -65,41 +68,50 @@ function normalizeReservation(row) {
 function decorateClass(classItem, reservations) {
   const classReservations = reservations.filter((reservation) => reservation.class_schedule_id === classItem.id)
   const usedSpots = classReservations.filter((reservation) => reservation.status !== 'cancelled').length
-  const maxSpots = classItem.max_spots ?? 12
+  const maxSpots = classItem.max_spots ?? gymConfig.operations.defaultClassCapacity
+  const unlimitedCapacity = isUnlimitedSchedule(classItem)
 
   return {
     id: classItem.id,
     day: dayNames[classItem.day_of_week],
     time: classItem.time?.slice(0, 5) ?? '',
+    endTime: getScheduleEndTime(classItem),
+    timeLabel: formatScheduleTime(classItem),
     className: classItem.class_name,
-    coach: classItem.coach ?? 'Coach KUPAN',
-    maxSpots,
+    coach: classItem.coach ?? `Coach ${gymConfig.identity.name}`,
+    maxSpots: unlimitedCapacity ? null : maxSpots,
     usedSpots,
-    availableSpots: Math.max(maxSpots - usedSpots, 0),
+    availableSpots: unlimitedCapacity ? null : Math.max(maxSpots - usedSpots, 0),
+    isOpenAccess: isOpenAccessSchedule(classItem),
+    unlimitedCapacity,
     reservations: classReservations,
   }
 }
 
-function pickCurrentAndNext(classes) {
-  const now = getChileNow()
+export function pickCurrentAndNext(classes, now = getChileNow()) {
   const currentMinutes = now.getHours() * 60 + now.getMinutes()
 
   const withDistance = classes.map((classItem) => {
     const [hours, minutes] = classItem.time.split(':').map(Number)
+    const [endHours, endMinutes] = (classItem.endTime || '').split(':').map(Number)
     const classMinutes = hours * 60 + minutes
+    const endClassMinutes = Number.isFinite(endHours) && Number.isFinite(endMinutes)
+      ? endHours * 60 + endMinutes
+      : classMinutes + 75
     return {
       ...classItem,
       classMinutes,
-      isCurrent: currentMinutes >= classMinutes && currentMinutes < classMinutes + 75,
+      isCurrent: currentMinutes >= classMinutes && currentMinutes < endClassMinutes,
       isUpcoming: classMinutes >= currentMinutes,
     }
   })
 
   const currentClass = withDistance.find((classItem) => classItem.isCurrent)
-  const nextClass = withDistance.find((classItem) => classItem.isUpcoming && classItem.id !== currentClass?.id)
+  const resolvedCurrentClass = currentClass ?? withDistance.find((classItem) => classItem.isUpcoming) ?? withDistance[0] ?? null
+  const nextClass = withDistance.find((classItem) => classItem.isUpcoming && classItem !== resolvedCurrentClass)
 
   return {
-    currentClass: currentClass ?? withDistance.find((classItem) => classItem.isUpcoming) ?? withDistance[0] ?? null,
+    currentClass: resolvedCurrentClass,
     nextClass: nextClass ?? null,
   }
 }
@@ -114,6 +126,26 @@ async function loadCoachReservations(date) {
   return (adminResult.data ?? []).filter((reservation) => reservation.reservation_date === date)
 }
 
+async function loadCoachSchedule(dayOfWeek) {
+  const enhancedSchedule = await supabase
+    .from('class_schedule')
+    .select(ENHANCED_SCHEDULE_FIELDS)
+    .eq('active', true)
+    .eq('day_of_week', dayOfWeek)
+    .order('time', { ascending: true })
+
+  if (!enhancedSchedule.error) return enhancedSchedule
+
+  if (!isMissingOptionalScheduleColumn(enhancedSchedule.error)) return enhancedSchedule
+
+  return supabase
+    .from('class_schedule')
+    .select(LEGACY_SCHEDULE_FIELDS)
+    .eq('active', true)
+    .eq('day_of_week', dayOfWeek)
+    .order('time', { ascending: true })
+}
+
 export async function loadCoachDashboard() {
   if (!isSupabaseConfigured || !supabase) {
     return getCoachError('El servicio de datos aún no está configurado.')
@@ -124,12 +156,7 @@ export async function loadCoachDashboard() {
 
   try {
     const [scheduleResult, reservationsResult] = await Promise.all([
-      supabase
-        .from('class_schedule')
-        .select('id, day_of_week, time, class_name, coach, max_spots, active')
-        .eq('active', true)
-        .eq('day_of_week', dayOfWeek)
-        .order('time', { ascending: true }),
+      loadCoachSchedule(dayOfWeek),
       loadCoachReservations(today),
     ])
 
@@ -226,5 +253,10 @@ export async function cancelCoachReservation(reservationId) {
 
   if (error) return getSafeCoachError('coach.cancel_reservation', error, 'No pudimos cancelar la reserva. Intenta nuevamente.')
   const reservation = Array.isArray(data) ? data[0] : data
-  return { ok: true, message: reservation?.token_refunded ? 'Reserva cancelada por KUPAN. Token devuelto.' : 'Reserva cancelada por KUPAN.' }
+  return {
+    ok: true,
+    message: reservation?.token_refunded
+      ? `Reserva cancelada por ${gymConfig.identity.name}. Token devuelto.`
+      : `Reserva cancelada por ${gymConfig.identity.name}.`,
+  }
 }

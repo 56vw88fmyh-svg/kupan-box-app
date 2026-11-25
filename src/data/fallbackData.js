@@ -1,93 +1,38 @@
 import { paymentLinks } from './paymentLinks.js'
+import { gymConfig } from '../config/gymConfig.js'
 
 export const todayStats = [
-  { label: 'Cupos para hoy', value: '12' },
-  { label: 'WOD para darlo todo', value: 'AMRAP' },
+  { label: 'Cupos por clase', value: String(gymConfig.operations.defaultClassCapacity ?? '-') },
+  { label: gymConfig.features.wod ? 'WOD para darlo todo' : 'Tipos de clase', value: gymConfig.features.wod ? 'AMRAP' : String(gymConfig.operations.classTypes.length) },
   { label: 'Días apareciendo', value: '7' },
 ]
 
-export const schedule = [
-  { time: '19:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12, level: 'Lunes a viernes' },
-  { time: '20:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12, level: 'Lunes a viernes' },
+const kupanDays = [
+  ['monday', 'Lun', 'Lunes', ['CrossFit', 'CrossFit', 'CrossFit']],
+  ['tuesday', 'Mar', 'Martes', ['CrossFit', 'Hybrid', 'CrossFit']],
+  ['wednesday', 'Mié', 'Miércoles', ['Hybrid', 'CrossFit', 'CrossFit']],
+  ['thursday', 'Jue', 'Jueves', ['CrossFit', 'Hybrid', 'CrossFit']],
+  ['friday', 'Vie', 'Viernes', ['CrossFit', 'CrossFit', 'Hybrid']],
 ]
+const kupanWeeklySchedule = kupanDays.map(([id, short, label, names]) => ({
+  id, short, label,
+  note: 'Máximo 10 cupos por clase.',
+  blocks: { AM: [], PM: names.map((name, index) => ({
+    time: `${18 + index}:00`, name, coach: 'Por definir', spots: 10, maxSpots: 10,
+  })) },
+}))
+kupanWeeklySchedule.push({
+  id: 'saturday', short: 'Sáb', label: 'Sábado',
+  note: 'Hybrid y CrossFit: horarios por definir. Máximo 10 cupos por clase.',
+  blocks: { AM: [], PM: [] },
+})
+const kupanSchedule = kupanWeeklySchedule[0].blocks.PM
 
-export const weeklySchedule = [
-  {
-    id: 'monday',
-    short: 'Lun',
-    label: 'Lunes',
-    note: 'Reserva tu clase y ven a darlo todo. AM por definir.',
-    blocks: {
-      AM: [],
-      PM: [
-        { time: '19:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-        { time: '20:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-      ],
-    },
-  },
-  {
-    id: 'tuesday',
-    short: 'Mar',
-    label: 'Martes',
-    note: 'Entrena fuerte, entrena acompañado. AM por definir.',
-    blocks: {
-      AM: [],
-      PM: [
-        { time: '19:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-        { time: '20:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-      ],
-    },
-  },
-  {
-    id: 'wednesday',
-    short: 'Mié',
-    label: 'Miércoles',
-    note: 'Mitad de semana para empujar con la comunidad. AM por definir.',
-    blocks: {
-      AM: [],
-      PM: [
-        { time: '19:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-        { time: '20:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-      ],
-    },
-  },
-  {
-    id: 'thursday',
-    short: 'Jue',
-    label: 'Jueves',
-    note: 'No se afloja: técnica, actitud y buen ritmo. AM por definir.',
-    blocks: {
-      AM: [],
-      PM: [
-        { time: '19:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-        { time: '20:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-      ],
-    },
-  },
-  {
-    id: 'friday',
-    short: 'Vie',
-    label: 'Viernes',
-    note: 'Cierra la semana con esfuerzo, progreso y buena energía. AM por definir.',
-    blocks: {
-      AM: [],
-      PM: [
-        { time: '19:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-        { time: '20:00', name: 'CrossFit', coach: 'Por definir', spots: 12, maxSpots: 12 },
-      ],
-    },
-  },
-  {
-    id: 'saturday',
-    short: 'Sáb',
-    label: 'Sábado',
-    note: 'Sin clases regulares programadas.',
-    blocks: {
-      AM: [],
-      PM: [],
-    },
-  },
-]
+// FITTEST entregó sus horarios generales, pero no una grilla de clases. Mantener
+// estos arreglos vacíos evita publicar horas ficticias hasta que el administrador
+// cargue la agenda real desde el panel.
+export const schedule = gymConfig.id === 'kupan' ? kupanSchedule : []
+export const weeklySchedule = gymConfig.id === 'kupan' ? kupanWeeklySchedule : []
 
 export const reservations = [
 ]
@@ -107,7 +52,7 @@ export const wod = {
   scaling: [],
 }
 
-export const plans = [
+const kupanPlans = [
   {
     name: '8 clases',
     price: '$40.000',
@@ -151,13 +96,35 @@ export const plans = [
   },
 ]
 
-export const transferInfo = {
+function formatConfiguredPrice(price) {
+  return new Intl.NumberFormat(gymConfig.localization.locale, {
+    style: 'currency',
+    currency: gymConfig.localization.currency,
+    maximumFractionDigits: 0,
+  }).format(price)
+}
+
+export const plans = gymConfig.id === 'kupan' ? kupanPlans : gymConfig.operations.plans.map((plan, index) => ({
+  name: plan.name,
+  price: formatConfiguredPrice(plan.price),
+  classes: plan.frequency,
+  paymentUrl: '',
+  highlight: index === 1,
+  benefits: [
+    plan.frequency,
+    `Reserva hasta ${gymConfig.operations.reservationClosesMinutes} minutos antes de la clase`,
+    `Cancelación con ${gymConfig.operations.cancellationWindowMinutes} minutos de anticipación`,
+    gymConfig.identity.slogan,
+  ],
+}))
+
+export const transferInfo = gymConfig.id === 'kupan' ? {
   name: 'Víctor Arismendi',
   rut: '16.906.330-3',
   bank: 'Cuenta Vista Mercado Pago',
   account: '1079164642',
   email: 'pagoskupanbox@gmail.com',
-}
+} : null
 
 export const communityPosts = []
 

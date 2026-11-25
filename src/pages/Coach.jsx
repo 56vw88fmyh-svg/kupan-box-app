@@ -1,5 +1,5 @@
 import { getMembershipReservationAccess } from '../utils/reservationPolicy.js'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MotionCard } from '../components/Motion.jsx'
 import { SectionTitle } from '../components/SectionTitle.jsx'
 import { Button, Dialog, ErrorState, PermissionDeniedState, SuccessState } from '../components/ui/index.js'
@@ -32,17 +32,17 @@ function ClassSummary({ title, classItem }) {
       <p className="text-xs font-black uppercase tracking-[0.2em] text-kupan-flame">{title}</p>
       {classItem ? (
         <>
-          <h3 className="mt-2 text-3xl font-black uppercase leading-none text-white">{classItem.time}</h3>
+          <h3 className="mt-2 text-3xl font-black uppercase leading-none text-white">{classItem.timeLabel || classItem.time}</h3>
           <p className="mt-2 font-black uppercase text-white">{classItem.className}</p>
           <p className="mt-1 text-sm text-white/60">Coach {formatCoachName(classItem.coach)}</p>
           <div className="mt-4 grid grid-cols-2 gap-2">
             <div className="rounded-lg border border-white/10 bg-black/25 p-3">
-              <p className="text-[0.65rem] font-black uppercase text-white/50">Usados</p>
+              <p className="text-[0.65rem] font-black uppercase text-white/50">Cupos ocupados</p>
               <p className="mt-1 text-2xl font-black text-white">{classItem.usedSpots}</p>
             </div>
             <div className="rounded-lg border border-white/10 bg-black/25 p-3">
               <p className="text-[0.65rem] font-black uppercase text-white/50">Disponibles</p>
-              <p className="mt-1 text-2xl font-black text-kupan-flame">{classItem.availableSpots}</p>
+              <p className="mt-1 text-2xl font-black text-kupan-flame">{classItem.unlimitedCapacity ? 'Sin límite' : classItem.availableSpots}</p>
             </div>
           </div>
         </>
@@ -57,12 +57,18 @@ function ReservationRow({ reservation, onMark, onLate, onCancel, onNote, busyId 
   const isBusy = busyId === reservation.id
   const student = reservation.profile?.full_name ?? 'Alumno KUPAN'
   const email = reservation.profile?.email
+  const statusLabel = {
+    reserved: 'Pendiente',
+    attended: 'Presente',
+    no_show: 'Ausente',
+    cancelled: 'Cancelada',
+  }[reservation.status] ?? reservation.status
 
   return (
     <MotionCard as="article" className="k-panel p-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-xs font-black uppercase tracking-[0.2em] text-kupan-flame">{reservation.status}</p>
+          <p className="text-xs font-black uppercase tracking-[0.2em] text-kupan-flame">{statusLabel}</p>
           <h3 className="mt-2 break-words font-black uppercase text-white">{student}</h3>
           {email ? <p className="mt-1 break-words text-sm text-white/55">{email}</p> : null}
           <p className="mt-2 text-xs font-black uppercase text-white/45">
@@ -72,29 +78,36 @@ function ReservationRow({ reservation, onMark, onLate, onCancel, onNote, busyId 
         </div>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" disabled={isBusy || reservation.status === 'attended' || reservation.status === 'cancelled'} onClick={() => onMark(reservation.id, 'attended')}>
+        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" aria-label={`Marcar presente a ${student}`} disabled={isBusy || reservation.status === 'attended' || reservation.status === 'cancelled'} onClick={() => onMark(reservation.id, 'attended')}>
           {isBusy ? 'Guardando...' : 'Presente'}
         </button>
-        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" disabled={isBusy || reservation.status === 'cancelled'} onClick={() => onLate(reservation.id)}>
+        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" aria-label={`Marcar llegada tarde de ${student}`} disabled={isBusy || reservation.status === 'cancelled'} onClick={() => onLate(reservation.id)}>
           Llegó tarde
         </button>
-        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" disabled={isBusy || reservation.status === 'no_show' || reservation.status === 'cancelled'} onClick={() => onMark(reservation.id, 'no_show')}>
-          No show
+        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" aria-label={`Marcar ausente a ${student}`} disabled={isBusy || reservation.status === 'no_show' || reservation.status === 'cancelled'} onClick={() => onMark(reservation.id, 'no_show')}>
+          Ausente
         </button>
         {['attended', 'no_show'].includes(reservation.status) ? (
-          <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" disabled={isBusy} onClick={() => onMark(reservation.id, 'reserved')}>
+          <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" aria-label={`Corregir asistencia de ${student}`} disabled={isBusy} onClick={() => onMark(reservation.id, 'reserved')}>
             Corregir
           </button>
         ) : null}
-        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" disabled={isBusy} onClick={() => onNote(reservation)}>
+        <button type="button" className="k-button-secondary min-h-11 px-3 py-2 text-xs" aria-label={`Agregar nota privada para ${student}`} disabled={isBusy} onClick={() => onNote(reservation)}>
           Nota privada
         </button>
-        <button type="button" className="rounded-lg border border-kupan-red/40 bg-kupan-red/10 px-3 py-2 text-xs font-black uppercase tracking-[0.12em] text-white disabled:opacity-50" disabled={isBusy || reservation.status === 'attended' || reservation.status === 'no_show' || reservation.status === 'cancelled'} onClick={() => onCancel(reservation.id)}>
+        <button type="button" className="rounded-lg border border-kupan-red/40 bg-kupan-red/10 px-3 py-2 text-xs font-black uppercase tracking-[0.12em] text-white disabled:opacity-50" aria-label={`Cancelar reserva de ${student}`} disabled={isBusy || reservation.status === 'attended' || reservation.status === 'no_show' || reservation.status === 'cancelled'} onClick={() => onCancel(reservation)}>
           Cancelar
         </button>
       </div>
     </MotionCard>
   )
+}
+
+function focusCoachSection(ref) {
+  window.setTimeout(() => {
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    ref.current?.focus?.({ preventScroll: true })
+  }, 80)
 }
 
 export function Coach({ currentUser, setActivePage }) {
@@ -109,12 +122,20 @@ export function Coach({ currentUser, setActivePage }) {
   const [manualOptions, setManualOptions] = useState({ profiles: [], memberships: [] })
   const [manualDraft, setManualDraft] = useState({ profileId: '', query: '', note: '' })
   const [isManualSaving, setIsManualSaving] = useState(false)
+  const [manualError, setManualError] = useState('')
+  const [manualOptionsError, setManualOptionsError] = useState('')
+  const [isLoadingManualOptions, setIsLoadingManualOptions] = useState(false)
+  const [manualOptionsReload, setManualOptionsReload] = useState(0)
   const [noteTarget, setNoteTarget] = useState(null)
   const [noteDraft, setNoteDraft] = useState({ noteType: 'scaling', content: '' })
   const [privateNotes, setPrivateNotes] = useState([])
   const [isNoteSaving, setIsNoteSaving] = useState(false)
+  const [cancelTarget, setCancelTarget] = useState(null)
+  const feedbackRef = useRef(null)
+  const attendanceRef = useRef(null)
+  const manualFormRef = useRef(null)
 
-  async function refreshCoach() {
+  async function refreshCoach({ preserveMessage = false } = {}) {
     if (!canAccess) return
 
     setIsLoading(true)
@@ -124,12 +145,13 @@ export function Coach({ currentUser, setActivePage }) {
     if (!result.ok) {
       setMessageType('error')
       setMessage(result.message)
-      return
+      return result
     }
 
     setDashboard(result)
     setSelectedClassId((current) => current || result.currentClass?.id || result.classes[0]?.id || '')
-    setMessage('')
+    if (!preserveMessage) setMessage('')
+    return result
   }
 
   useEffect(() => {
@@ -138,16 +160,22 @@ export function Coach({ currentUser, setActivePage }) {
   }, [canAccess])
 
   useEffect(() => {
+    if (isManualOpen) focusCoachSection(manualFormRef)
+  }, [isManualOpen])
+
+  useEffect(() => {
     let isMounted = true
 
     async function fetchManualOptions() {
       if (!canAccess || !isManualOpen) return
+      setIsLoadingManualOptions(true)
+      setManualOptionsError('')
       const result = await loadCoachManualReservationOptions()
       if (!isMounted) return
+      setIsLoadingManualOptions(false)
 
       if (!result.ok) {
-        setMessageType('error')
-        setMessage(result.message)
+        setManualOptionsError(result.message)
         return
       }
 
@@ -159,7 +187,7 @@ export function Coach({ currentUser, setActivePage }) {
     return () => {
       isMounted = false
     }
-  }, [canAccess, isManualOpen])
+  }, [canAccess, isManualOpen, manualOptionsReload])
 
   async function handleMark(reservationId, status) {
     if (status === 'reserved' && !window.confirm('¿Corregir esta asistencia? El cambio quedará en el historial.')) return
@@ -168,7 +196,8 @@ export function Coach({ currentUser, setActivePage }) {
     setBusyId('')
     setMessageType(result.ok ? 'success' : 'error')
     setMessage(result.message)
-    if (result.ok) refreshCoach()
+    if (result.ok) await refreshCoach({ preserveMessage: true })
+    focusCoachSection(feedbackRef)
   }
 
   async function handleLate(reservationId) {
@@ -177,7 +206,8 @@ export function Coach({ currentUser, setActivePage }) {
     setBusyId('')
     setMessageType(result.ok ? 'success' : 'error')
     setMessage(result.message)
-    if (result.ok) refreshCoach()
+    if (result.ok) await refreshCoach({ preserveMessage: true })
+    focusCoachSection(feedbackRef)
   }
 
   async function openPrivateNotes(reservation) {
@@ -185,7 +215,11 @@ export function Coach({ currentUser, setActivePage }) {
     setPrivateNotes([])
     const result = await loadCoachPrivateNotes(reservation.profile_id)
     if (result.ok) setPrivateNotes(result.notes)
-    else setMessage(result.message)
+    else {
+      setMessageType('error')
+      setMessage(result.message)
+      focusCoachSection(feedbackRef)
+    }
   }
 
   async function savePrivateNote(event) {
@@ -204,6 +238,7 @@ export function Coach({ currentUser, setActivePage }) {
       setNoteTarget(null)
       setNoteDraft({ noteType: 'scaling', content: '' })
     }
+    focusCoachSection(feedbackRef)
   }
 
   async function markPendingPresent() {
@@ -215,23 +250,33 @@ export function Coach({ currentUser, setActivePage }) {
     const failed = results.filter((result) => !result.ok)
     setMessageType(failed.length ? 'error' : 'success')
     setMessage(failed.length ? `${failed.length} asistencias no pudieron actualizarse.` : 'Asistencias pendientes marcadas correctamente.')
-    refreshCoach()
+    await refreshCoach({ preserveMessage: true })
+    focusCoachSection(feedbackRef)
   }
 
-  async function handleCancel(reservationId) {
-    setBusyId(reservationId)
-    const result = await cancelCoachReservation(reservationId)
+  function handleCancel(reservation) {
+    setCancelTarget(reservation)
+  }
+
+  async function confirmCancel() {
+    if (!cancelTarget) return
+    setBusyId(cancelTarget.id)
+    const result = await cancelCoachReservation(cancelTarget.id)
     setBusyId('')
     setMessageType(result.ok ? 'success' : 'error')
     setMessage(result.message)
-    if (result.ok) refreshCoach()
+    setCancelTarget(null)
+    if (result.ok) await refreshCoach({ preserveMessage: true })
+    focusCoachSection(feedbackRef)
   }
 
   async function handleManualReservation(event) {
     event.preventDefault()
+    setManualError('')
+    setMessage('')
     if (!selectedClass) {
-      setMessageType('error')
-      setMessage('Selecciona una clase antes de agregar alumno.')
+      setManualError('Selecciona una clase antes de agregar alumno.')
+      focusCoachSection(manualFormRef)
       return
     }
 
@@ -243,13 +288,21 @@ export function Coach({ currentUser, setActivePage }) {
       note: manualDraft.note,
     })
     setIsManualSaving(false)
-    setMessageType(result.ok ? 'success' : 'error')
+
+    if (!result.ok) {
+      setManualError(result.message)
+      focusCoachSection(manualFormRef)
+      return
+    }
+    setMessageType('success')
     setMessage(result.message)
 
     if (result.ok) {
       setManualDraft({ profileId: '', query: '', note: '' })
-      refreshCoach()
+      setIsManualOpen(false)
+      await refreshCoach({ preserveMessage: true })
     }
+    focusCoachSection(feedbackRef)
   }
 
   if (!currentUser) {
@@ -294,43 +347,51 @@ export function Coach({ currentUser, setActivePage }) {
           <button type="button" className="k-button w-full" onClick={() => setActivePage('wod')}>
             Ver WOD del día
           </button>
-          <button type="button" className="k-button-secondary w-full" onClick={refreshCoach} disabled={isLoading}>
+          <button type="button" className="k-button-secondary w-full" onClick={() => refreshCoach()} disabled={isLoading}>
             {isLoading ? 'Actualizando...' : 'Actualizar'}
           </button>
         </div>
       </section>
 
-      {message && messageType === 'success' ? <SuccessState title="Acción realizada" description={message} /> : null}
-      {message && messageType !== 'success' ? <ErrorState title="No fue posible completar la acción" description={message} onAction={refreshCoach} /> : null}
+      {message ? (
+        <div ref={feedbackRef} className="scroll-mt-28 outline-none" tabIndex={-1}>
+          {messageType === 'success' ? <SuccessState title="Acción realizada" description={message} /> : null}
+          {messageType !== 'success' ? <ErrorState title="No fue posible completar la acción" description={message} onAction={() => refreshCoach()} /> : null}
+        </div>
+      ) : null}
 
       <div className="grid gap-3 md:grid-cols-2">
-        <ClassSummary title="Clase actual" classItem={dashboard.currentClass} />
-        <ClassSummary title="Próxima clase" classItem={dashboard.nextClass} />
+        <ClassSummary title={dashboard.currentClass?.isCurrent ? 'Clase actual' : 'Siguiente clase'} classItem={dashboard.currentClass} />
+        <ClassSummary title={dashboard.currentClass?.isCurrent ? 'Próxima clase' : 'Clase posterior'} classItem={dashboard.nextClass} />
       </div>
 
-      <section>
+      <section ref={attendanceRef} className="scroll-mt-28 outline-none" tabIndex={-1}>
         <SectionTitle eyebrow="Asistencia" title="Alumnos reservados" />
-        <div className="mb-4 flex gap-2 overflow-x-auto k-scroll-x pb-1">
-          {dashboard.classes.map((classItem) => (
-            <button
-              key={classItem.id}
-              type="button"
-              className={`min-w-max rounded-lg px-4 py-3 text-sm font-black uppercase transition ${
-                selectedClass?.id === classItem.id ? 'bg-kupan-ember text-white shadow-glow' : 'bg-white/10 text-white/60 hover:bg-white/15 hover:text-white'
-              }`}
-              onClick={() => setSelectedClassId(classItem.id)}
-            >
-              {classItem.time} · {classItem.className}
-            </button>
-          ))}
-        </div>
+        <label className="mb-4 block rounded-xl border border-white/10 bg-white/[0.04] p-4">
+          <span className="text-xs font-black uppercase tracking-[0.18em] text-kupan-flame">Clase del día</span>
+          <select
+            className="mt-2 min-h-12 w-full rounded-lg border border-white/10 bg-kupan-black px-3 text-base font-black text-white outline-none focus:border-kupan-ember"
+            value={selectedClass?.id ?? ''}
+            onChange={(event) => {
+              setSelectedClassId(event.target.value)
+              focusCoachSection(attendanceRef)
+            }}
+          >
+            {dashboard.classes.length === 0 ? <option value="">No hay clases disponibles</option> : null}
+            {dashboard.classes.map((classItem) => (
+              <option key={classItem.id} value={classItem.id}>
+                {classItem.timeLabel || classItem.time} · {classItem.className} · Coach {formatCoachName(classItem.coach)}
+              </option>
+            ))}
+          </select>
+        </label>
 
         {selectedClass ? (
           <MotionCard className="k-card mb-4 p-4">
             <div className="grid grid-cols-3 gap-2">
               <div className="k-stat"><p className="text-2xl font-black text-white">{reservations.length}</p><p className="text-[0.65rem] font-black uppercase text-white/60">Reservados</p></div>
-              <div className="k-stat"><p className="text-2xl font-black text-white">{selectedClass.usedSpots}</p><p className="text-[0.65rem] font-black uppercase text-white/60">Usados</p></div>
-              <div className="k-stat"><p className="text-2xl font-black text-kupan-flame">{selectedClass.availableSpots}</p><p className="text-[0.65rem] font-black uppercase text-white/60">Disponibles</p></div>
+              <div className="k-stat"><p className="text-2xl font-black text-white">{selectedClass.usedSpots}</p><p className="text-[0.65rem] font-black uppercase text-white/60">Cupos ocupados</p></div>
+              <div className="k-stat"><p className="text-2xl font-black text-kupan-flame">{selectedClass.unlimitedCapacity ? 'Sin límite' : selectedClass.availableSpots}</p><p className="text-[0.65rem] font-black uppercase text-white/60">Disponibles</p></div>
             </div>
             <button type="button" className="k-button mt-4 w-full" onClick={() => setIsManualOpen((current) => !current)}>
               {isManualOpen ? 'Cerrar agregar alumno' : 'Agregar alumno'}
@@ -342,19 +403,24 @@ export function Coach({ currentUser, setActivePage }) {
         ) : null}
 
         {isManualOpen ? (
-          <MotionCard className="k-panel mb-4 p-4">
+          <MotionCard ref={manualFormRef} className="k-panel mb-4 scroll-mt-28 p-4 outline-none" tabIndex={-1}>
             <form className="space-y-3" onSubmit={handleManualReservation}>
               <div>
                 <p className="text-xs font-black uppercase tracking-[0.2em] text-kupan-flame">Agregar alumno</p>
                 <p className="mt-1 text-sm leading-6 text-white/60">
-                  {selectedClass ? `${selectedClass.className} · ${selectedClass.time} · ${dashboard.today}` : 'Selecciona una clase para continuar.'}
+                  {selectedClass ? `${selectedClass.className} · ${selectedClass.timeLabel || selectedClass.time} · ${dashboard.today}` : 'Selecciona una clase para continuar.'}
                 </p>
               </div>
+              <p className="text-sm leading-6 text-white/65">El equipo puede agregar alumnos a las clases de hoy aunque ya hayan comenzado. Se mantienen los controles de plan, tokens y cupos.</p>
+              {isLoadingManualOptions ? <p role="status" className="text-sm text-white/70">Cargando alumnos y planes…</p> : null}
+              {manualOptionsError ? <ErrorState title="No pudimos cargar los alumnos" description={manualOptionsError} actionLabel="Volver a cargar alumnos" onAction={() => setManualOptionsReload((current) => current + 1)} /> : null}
+              {manualError ? <p role="alert" className="rounded-lg border border-kupan-flame/40 bg-kupan-flame/10 p-3 text-sm font-bold text-white">{manualError}</p> : null}
               <label className="block">
                 <span className="text-xs font-black uppercase text-white/60">Buscar alumno</span>
                 <input
                   className="mt-2 w-full rounded-lg border border-white/10 bg-black/35 px-3 py-3 text-sm font-bold text-white outline-none transition focus:border-kupan-ember"
                   value={manualDraft.query}
+                  placeholder="Nombre, correo o teléfono"
                   onChange={(event) => setManualDraft((current) => ({ ...current, query: event.target.value }))}
                 />
               </label>
@@ -387,7 +453,7 @@ export function Coach({ currentUser, setActivePage }) {
                 />
               </label>
               {!manualAccess.canReserve ? <p role="status" className="text-sm text-white/65">Necesita un plan vigente y tokens disponibles para reservar.</p> : null}
-              <button type="submit" className="k-button w-full" disabled={isManualSaving || !manualAccess.canReserve}>
+              <button type="submit" className="k-button w-full" disabled={isManualSaving || isLoadingManualOptions || Boolean(manualOptionsError) || !manualAccess.canReserve}>
                 {isManualSaving ? 'Agregando...' : 'Confirmar alumno'}
               </button>
             </form>
@@ -413,6 +479,26 @@ export function Coach({ currentUser, setActivePage }) {
           )}
         </div>
       </section>
+
+      <Dialog
+        isDestructive
+        isOpen={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        title="Confirmar cancelación"
+        description="La reserva se cancelará y el token se devolverá cuando corresponda."
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-white/10 bg-black/30 p-4">
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-kupan-flame">Alumno</p>
+            <p className="mt-2 font-black uppercase text-white">{cancelTarget?.profile?.full_name ?? 'Alumno KUPAN'}</p>
+            <p className="mt-1 text-sm font-bold text-white/60">{selectedClass ? `${selectedClass.className} · ${selectedClass.timeLabel || selectedClass.time}` : 'Clase del día'}</p>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button fullWidth disabled={Boolean(busyId)} variant="secondary" onClick={() => setCancelTarget(null)}>Volver</Button>
+            <Button fullWidth isLoading={Boolean(busyId)} loadingLabel="Cancelando" variant="destructive" onClick={confirmCancel}>Cancelar reserva</Button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog isOpen={Boolean(noteTarget)} onClose={() => setNoteTarget(null)} title="Observación privada" description="Solo coach y administración pueden ver esta información.">
         <form className="space-y-4" onSubmit={savePrivateNote}>

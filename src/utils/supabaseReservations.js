@@ -1,8 +1,12 @@
 import { getMembershipReservationAccess } from './reservationPolicy.js'
+import { getNextChileScheduleDate, loadScheduleAvailability } from './scheduleAvailability.js'
 import { isSupabaseConfigured, supabase } from '../lib/supabase.js'
+import { gymConfig } from '../config/gymConfig.js'
+import { getManualReservationError } from './manualReservationErrors.js'
 import { getHumanErrorMessage, logAppError } from './appState.js'
-import { getChileDateKey } from './chileDateTime.js'
 import { formatCoachName } from './coachName.js'
+import { formatScheduleTime, getScheduleEndTime, isOpenAccessSchedule, isUnlimitedSchedule } from './classSchedule.js'
+import { ENHANCED_SCHEDULE_FIELDS, isMissingOptionalScheduleColumn, LEGACY_SCHEDULE_FIELDS } from './scheduleCompatibility.js'
 
 const dayNames = ['', 'Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado', 'Domingo']
 const shortDayNames = ['', 'Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab', 'Dom']
@@ -14,19 +18,6 @@ function getReservationError(message = 'No pudimos completar la reserva. Intenta
 function getSafeReservationError(scope, error, fallback) {
   logAppError(scope, error)
   return getReservationError(getHumanErrorMessage(error, fallback))
-}
-
-function toDateInput(date) {
-  return getChileDateKey(date)
-}
-
-function getNextDateForDay(dayOfWeek) {
-  const today = new Date()
-  const jsToday = today.getDay() === 0 ? 7 : today.getDay()
-  const daysToAdd = (dayOfWeek - jsToday + 7) % 7
-  const targetDate = new Date(today)
-  targetDate.setDate(today.getDate() + daysToAdd)
-  return toDateInput(targetDate)
 }
 
 function getBlock(time) {
@@ -54,18 +45,31 @@ export function mapReservationRow(row) {
   }
 }
 
+async function loadReservationSchedule() {
+  const enhanced = await supabase
+    .from('class_schedule')
+    .select(ENHANCED_SCHEDULE_FIELDS)
+    .eq('active', true)
+    .order('day_of_week', { ascending: true })
+    .order('time', { ascending: true })
+
+  if (!isMissingOptionalScheduleColumn(enhanced.error)) return enhanced
+
+  return supabase
+    .from('class_schedule')
+    .select(LEGACY_SCHEDULE_FIELDS)
+    .eq('active', true)
+    .order('day_of_week', { ascending: true })
+    .order('time', { ascending: true })
+}
+
 export async function loadReservationData(profileId) {
   if (!isSupabaseConfigured || !supabase) {
     return getReservationError('El servicio de datos aún no está configurado.')
   }
 
   const [scheduleResult, reservationsResult, membershipResult, waitlistResult] = await Promise.all([
-    supabase
-      .from('class_schedule')
-      .select('id, day_of_week, time, class_name, coach, max_spots, active')
-      .eq('active', true)
-      .order('day_of_week', { ascending: true })
-      .order('time', { ascending: true }),
+    loadReservationSchedule(),
     profileId
       ? supabase
         .rpc('get_my_reservations')
@@ -87,38 +91,35 @@ export async function loadReservationData(profileId) {
   if (reservationsResult.error) return getSafeReservationError('reservations.load_user_reservations', reservationsResult.error, 'No fue posible cargar tus reservas. Revisa tu conexión y vuelve a intentarlo.')
   if (membershipResult.error) return getSafeReservationError('reservations.load_membership', membershipResult.error, 'No fue posible revisar tu plan. Intenta nuevamente.')
 
-  const userReservations = (reservationsResult.data ?? []).map(mapReservationRow)
+  const scheduleById = new Map((scheduleResult.data ?? []).map((classItem) => [classItem.id, classItem]))
+  const userReservations = (reservationsResult.data ?? []).map(mapReservationRow).map((reservation) => {
+    const schedule = scheduleById.get(reservation.class_schedule_id)
+    if (!schedule) return reservation
+    return { ...reservation, class_schedule: { ...reservation.class_schedule, ...schedule } }
+  })
   const membership = Array.isArray(membershipResult.data) ? membershipResult.data[0] : membershipResult.data
   const { data: remainingTokens, error: remainingTokensError } = membership?.id
     ? await supabase.rpc('membership_remaining_tokens', { target_membership_id: membership.id })
     : { data: null }
   if (remainingTokensError) return getSafeReservationError('reservations.remaining_tokens', remainingTokensError, 'No fue posible calcular tus tokens. Intenta nuevamente.')
 
-  const classes = await Promise.all((scheduleResult.data ?? []).map(async (classItem) => {
-    const reservationDate = getNextDateForDay(classItem.day_of_week)
-    const { data: availableSpots, error: availableSpotsError } = await supabase.rpc('available_spots', {
-      class_id: classItem.id,
-      target_date: reservationDate,
-    })
-    if (availableSpotsError) {
-      return {
-        id: classItem.id,
-        classScheduleId: classItem.id,
-        reservationDate,
-        dayId: String(classItem.day_of_week),
-        day: dayNames[classItem.day_of_week],
-        short: shortDayNames[classItem.day_of_week],
-        block: getBlock(classItem.time),
-        time: classItem.time.slice(0, 5),
-        name: classItem.class_name,
-        coach: formatCoachName(classItem.coach),
-        maxSpots: classItem.max_spots ?? 12,
-        spots: classItem.max_spots ?? 12,
-        isFull: false,
-        isReserved: false,
-      }
-    }
-    const spots = Number(availableSpots ?? classItem.max_spots ?? 12)
+  let availability
+  try {
+    availability = await loadScheduleAvailability(supabase, (scheduleResult.data ?? []).map((item) => ({
+      class_schedule_id: item.id, reservation_date: getNextChileScheduleDate(item.day_of_week),
+    })))
+  } catch (error) {
+    return getSafeReservationError('reservations.available_spots', error, 'No fue posible verificar los cupos. Reintenta antes de reservar.')
+  }
+  if (waitlistResult.error) logAppError('reservations.waitlist', waitlistResult.error)
+  const classes = (scheduleResult.data ?? []).map((classItem) => {
+    const reservationDate = getNextChileScheduleDate(classItem.day_of_week)
+    const isOpenAccess = isOpenAccessSchedule(classItem)
+    const unlimitedCapacity = isUnlimitedSchedule(classItem)
+    const endTime = getScheduleEndTime(classItem)
+    const timeLabel = formatScheduleTime(classItem)
+    const availableSpots = availability.get(`${classItem.id}:${reservationDate}`)
+    const spots = unlimitedCapacity ? null : Number(availableSpots ?? classItem.max_spots ?? gymConfig.operations.defaultClassCapacity)
     const isReserved = userReservations.some((reservation) => (
       reservation.class_schedule_id === classItem.id &&
       reservation.reservation_date === reservationDate &&
@@ -134,14 +135,18 @@ export async function loadReservationData(profileId) {
       short: shortDayNames[classItem.day_of_week],
       block: getBlock(classItem.time),
       time: classItem.time.slice(0, 5),
+      endTime,
+      timeLabel,
       name: classItem.class_name,
       coach: formatCoachName(classItem.coach),
-      maxSpots: classItem.max_spots ?? 12,
+      maxSpots: unlimitedCapacity ? null : classItem.max_spots ?? gymConfig.operations.defaultClassCapacity,
       spots,
-      isFull: spots <= 0,
+      isOpenAccess,
+      unlimitedCapacity,
+      isFull: unlimitedCapacity ? false : spots <= 0,
       isReserved,
     }
-  }))
+  })
 
   return {
     ok: true,
@@ -151,12 +156,13 @@ export async function loadReservationData(profileId) {
     hasActiveMembership: getMembershipReservationAccess({ membership, remainingTokens }).hasActiveMembership,
     remainingTokens,
     waitlist: waitlistResult.error ? [] : (waitlistResult.data ?? []),
+    warning: waitlistResult.error ? 'No pudimos comprobar tu lista de espera. Actualiza antes de intentar unirte de nuevo.' : '',
   }
 }
 
 export async function createSupabaseReservation(profileId, classItem, hasActiveMembership) {
   if (!profileId) return getReservationError('Inicia sesión para reservar.')
-  if (!hasActiveMembership) return getReservationError('Necesitas una membresía activa y pagada para reservar. Si tu plan está vencido, pausado o sin pago confirmado, habla con KUPAN.')
+  if (!hasActiveMembership) return getReservationError(`Necesitas una membresía activa y pagada para reservar. Si tu plan está vencido, pausado o sin pago confirmado, habla con ${gymConfig.identity.name}.`)
   const { data, error } = await supabase.rpc('reserve_class', {
     target_profile_id: profileId,
     target_class_schedule_id: classItem.classScheduleId,
@@ -232,7 +238,10 @@ export async function adminReserveForStudent({
     admin_note: note || null,
   })
 
-  if (error) return getSafeReservationError('reservations.admin_reserve_for_student', error, 'No pudimos agregar el alumno a la clase. Intenta nuevamente.')
+  if (error) {
+    logAppError('reservations.admin_reserve_for_student', error)
+    return getReservationError(getManualReservationError(error))
+  }
 
   return {
     ok: true,

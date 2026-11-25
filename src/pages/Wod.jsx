@@ -1,12 +1,21 @@
-import { useEffect, useMemo, useState } from 'react'
+import { TrainingProgress } from '../components/training/TrainingProgress.jsx'
+/* global URLSearchParams */
+import { Tabs } from '../components/ui/Tabs.jsx'
+import { TrainingSummary } from '../components/TrainingSummary.jsx'
+import { formatRecordValue, formatCalendarDate } from '../utils/displayFormats.js'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, LoadingState, useToast } from '../components/ui/index.js'
-import { createPersonalRecord, getPersonalRecordHistory } from '../services/personalRecordsService.ts'
+import { createPersonalRecord, getWorkoutResultHistory } from '../services/personalRecordsService.ts'
 import { formatChileDisplayDate, loadTodaysWod } from '../utils/communityFeed.js'
+
+import { buildResultInput, isBetterResult, resultContext } from '../utils/workoutResults.js'
 
 const LEVEL_STORAGE_KEY = 'kupan_wod_selected_level_v1'
 const levelOptions = ['Iniciado', 'Rookie', 'Scaled', 'RX']
 
 const emptyResultDraft = {
+  rpe: '',
+  durationMinutes: '',
   calories: '',
   distance: '',
   load: '',
@@ -48,15 +57,16 @@ function getStrengthLines(value) {
 
 function normalizeWod(rawWod, fallbackWod) {
   if (!rawWod) return null
-  const sameFallback = fallbackWod?.title && fallbackWod.title === rawWod.title
+  const sameFallback = fallbackWod?.id && fallbackWod.id === rawWod.id
   const fallbackScaling = sameFallback && Array.isArray(fallbackWod.scaling) ? fallbackWod.scaling : []
 
   return {
+    benchmarkId: rawWod.benchmarkId,
     id: rawWod.id ?? rawWod.date ?? 'today-wod',
     date: rawWod.date ?? new Date().toISOString().slice(0, 10),
     title: rawWod.title || 'WOD KUPAN',
-    type: rawWod.type || fallbackWod?.type || 'Entrenamiento del día',
-    focus: rawWod.focus || fallbackWod?.focus || '',
+    type: rawWod.type || (sameFallback ? fallbackWod?.type : '') || 'Entrenamiento del día',
+    focus: rawWod.focus || (sameFallback ? fallbackWod?.focus : '') || '',
     timeCap: rawWod.timeCap || rawWod.time_cap || 'Por definir',
     warmup: toLines(rawWod.warmup),
     skill: toLines(rawWod.skill ?? rawWod.technique),
@@ -71,7 +81,7 @@ function normalizeWod(rawWod, fallbackWod) {
 
 function wodHasContent(wod) {
   if (!wod || wod.isHidden) return false
-  return ['warmup', 'skill', 'strength', 'workout', 'cooldown', 'notes'].some((key) => wod[key]?.length > 0)
+  return wod.scaling?.some(plan => plan.items?.length) || ['warmup', 'skill', 'strength', 'workout', 'cooldown', 'notes'].some((key) => wod[key]?.length > 0)
 }
 
 function getLevelPlan(wod, selectedLevel) {
@@ -97,72 +107,6 @@ function buildWodSections(wod, selectedLevel) {
     { id: 'cooldown', title: 'Vuelta a la calma', duration: wod.cooldownDuration, items: wod.cooldown },
     { id: 'notes', title: 'Notas del coach', items: wod.notes },
   ].filter((section) => section.description || section.items?.length > 0)
-}
-
-function parsePositiveNumber(value) {
-  if (value === '' || value === null || value === undefined) return null
-  const number = Number(String(value).replace(',', '.'))
-  return Number.isFinite(number) && number > 0 ? number : null
-}
-
-function parseTimeToSeconds(value) {
-  const text = String(value ?? '').trim()
-  if (!text) return null
-  const parts = text.split(':').map((part) => Number(part))
-  if (parts.length === 1) return parsePositiveNumber(parts[0])
-  if (parts.length === 2 && parts.every(Number.isFinite)) return parts[0] * 60 + parts[1]
-  if (parts.length === 3 && parts.every(Number.isFinite)) return parts[0] * 3600 + parts[1] * 60 + parts[2]
-  return null
-}
-
-function buildResultInput(wod, selectedLevel, draft) {
-  const movement = `WOD: ${wod.title}`
-  const notes = [
-    `Resultado WOD ${wod.date}`,
-    `Nivel ${selectedLevel}`,
-    draft.notes?.trim() ? draft.notes.trim() : '',
-  ].filter(Boolean).join(' · ')
-
-  if (draft.type === 'time') {
-    const seconds = parseTimeToSeconds(draft.time)
-    if (!seconds) return { ok: false, message: 'Ingresa un tiempo válido. Puedes usar 12:35 o segundos.' }
-    return { ok: true, value: { movement, value: seconds, unit: 'tiempo', recordDate: wod.date, notes, timeSeconds: seconds } }
-  }
-
-  if (draft.type === 'rounds_reps') {
-    const rounds = parsePositiveNumber(draft.rounds)
-    const reps = draft.reps === '' ? 0 : parsePositiveNumber(draft.reps)
-    if (!rounds || reps === null) return { ok: false, message: 'Ingresa rondas y repeticiones válidas.' }
-    return { ok: true, value: { movement, value: rounds, unit: 'reps', recordDate: wod.date, notes, rounds, reps } }
-  }
-
-  if (draft.type === 'load') {
-    const load = parsePositiveNumber(draft.load)
-    if (!load) return { ok: false, message: 'Ingresa una carga válida en kilos.' }
-    return { ok: true, value: { movement, value: load, unit: 'kg', recordDate: wod.date, notes } }
-  }
-
-  if (draft.type === 'distance') {
-    const distance = parsePositiveNumber(draft.distance)
-    if (!distance) return { ok: false, message: 'Ingresa una distancia válida en metros.' }
-    return { ok: true, value: { movement, value: distance, unit: 'metros', recordDate: wod.date, notes } }
-  }
-
-  const calories = parsePositiveNumber(draft.calories)
-  if (!calories) return { ok: false, message: 'Ingresa calorías válidas.' }
-  return { ok: true, value: { movement, value: calories, unit: 'calorias', recordDate: wod.date, notes } }
-}
-
-function isBetterResult(input, record) {
-  if (!record) return true
-  if (input.unit === 'tiempo') return Number(input.value) < Number(record.value)
-  if (input.rounds !== undefined || input.reps !== undefined) {
-    const inputRounds = Number(input.rounds ?? Math.floor(Number(input.value)))
-    const recordRounds = Number(record.rounds ?? Math.floor(Number(record.value)))
-    if (inputRounds !== recordRounds) return inputRounds > recordRounds
-    return Number(input.reps ?? 0) > Number(record.reps ?? 0)
-  }
-  return Number(input.value) > Number(record.value)
 }
 
 function ResultFields({ draft, onChange }) {
@@ -194,6 +138,10 @@ function ResultFields({ draft, onChange }) {
       {draft.type === 'distance' ? <Input label="Distancia" type="number" min="0" value={draft.distance} helpText="Metros" onChange={(event) => onChange({ distance: event.target.value })} /> : null}
       {draft.type === 'calories' ? <Input label="Calorías" type="number" min="0" value={draft.calories} onChange={(event) => onChange({ calories: event.target.value })} /> : null}
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Input label="Esfuerzo percibido (opcional)" type="number" min="1" max="10" step="1" value={draft.rpe} helpText="RPE de 1 (muy suave) a 10 (máximo)." onChange={e=>onChange({rpe:e.target.value})} />
+        <Input label="Duración en minutos (opcional)" type="number" min="1" max="600" step="1" value={draft.durationMinutes} onChange={e=>onChange({durationMinutes:e.target.value})} />
+      </div>
       <label className="block">
         <span className="text-xs font-black uppercase tracking-[0.16em] text-white/70">Notas</span>
         <textarea
@@ -231,53 +179,34 @@ function TrainingSection({ description = '', duration = '', items, title }) {
   )
 }
 
-function LevelSelector({ selectedLevel, onSelect }) {
-  return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="tablist" aria-label="Seleccionar nivel del WOD">
-      {levelOptions.map((level) => {
-        const isSelected = selectedLevel === level
-        return (
-          <button
-            key={level}
-            type="button"
-            role="tab"
-            aria-selected={isSelected}
-            className={`min-h-12 rounded-xl border px-3 py-2 text-sm font-black transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-red ${
-              isSelected
-                ? 'border-brand-red bg-brand-red text-white shadow-[0_0_0_3px_rgba(240,68,68,.18)]'
-                : 'border-border-default bg-bg-card text-text-secondary hover:border-border-strong hover:bg-bg-elevated hover:text-text-primary'
-            }`}
-            onClick={() => onSelect(level)}
-          >
-            {level}
-            {isSelected ? <span className="mx-auto mt-1 block h-1 w-8 rounded-full bg-white" /> : null}
-          </button>
-        )
-      })}
-    </div>
-  )
+function LevelSelector({selectedLevel,onSelect}) {
+  return <Tabs label="Seleccionar nivel del WOD" items={levelOptions.map(level=>({id:level,label:level}))} value={selectedLevel} onChange={onSelect} panelId="wod-sections" />
 }
 
-function WodSurprise({ today }) {
+function WodSurprise({ today, hidden }) {
   return (
     <Card as="section" variant="elevated" className="mx-auto w-full max-w-3xl px-6 py-10 text-center sm:px-10 sm:py-14">
       <span className="inline-flex rounded-lg border border-kupan-border bg-white/[0.04] px-3 py-2 text-sm font-bold normal-case text-kupan-sand">{today}</span>
-      <h1 className="mt-6 text-4xl font-black leading-tight text-text-primary sm:text-5xl">WOD sorpresa</h1>
+      <h2 className="mt-6 text-4xl font-black leading-tight text-text-primary sm:text-5xl">{hidden ? 'WOD sorpresa' : 'WOD aún no publicado'}</h2>
       <p className="mx-auto mt-4 max-w-lg text-base leading-7 text-text-secondary sm:text-lg">
-        La programación se revelará al comenzar la clase.
+        {hidden ? 'La programación se revelará al comenzar la clase.' : 'El coach todavía no ha publicado la programación de hoy. Vuelve a revisar más tarde.'}
       </p>
     </Card>
   )
 }
 
-export function Wod({ appContent, currentUser, setActivePage }) {
+function TodayWod({ appContent, currentUser, setActivePage, onResultSaved }) {
   const todayLabel = formatChileDisplayDate()
   const { showToast } = useToast()
   const [state, setState] = useState({ isLoading: true, message: '', wod: null })
-  const [selectedLevel, setSelectedLevel] = useState(readSavedLevel)
+  const [selectedLevel, setSelectedLevel] = useState(() => levelOptions.includes(currentUser?.level) ? currentUser.level : readSavedLevel())
+  const preparedWod = useRef(null)
+  const openedFromShortcut = useRef(false)
+  const wantsResult = new URLSearchParams(window.location.search).get('action') === 'result'
   const [isResultOpen, setIsResultOpen] = useState(false)
   const [isSubmittingResult, setIsSubmittingResult] = useState(false)
   const [resultMessage, setResultMessage] = useState('')
+  const [savedResults, setSavedResults] = useState([])
   const [resultDraft, setResultDraft] = useState(emptyResultDraft)
 
   useEffect(() => {
@@ -304,6 +233,25 @@ export function Wod({ appContent, currentUser, setActivePage }) {
   const levelPlan = getLevelPlan(wod, selectedLevel)
   const canUseAdminMode = ['admin', 'coach'].includes(currentUser?.role)
 
+  useEffect(() => {
+    let active = true
+    if (!wod || !currentUser) return undefined
+    getWorkoutResultHistory(resultContext(wod, selectedLevel, resultDraft.type)).then(result => {
+      if (active) setSavedResults(result.ok ? result.data ?? [] : [])
+    })
+    return () => { active = false }
+  }, [wod, currentUser, selectedLevel, resultDraft.type, isResultOpen])
+
+  useEffect(() => {
+    if (wod && preparedWod.current !== wod.id) {
+      preparedWod.current = wod.id
+      const type = String(wod.type).toLowerCase()
+      const score = ['time','rounds_reps','load','distance','calories'].includes(type) ? type : type.includes('amrap') ? 'rounds_reps' : 'time'
+      setResultDraft({ ...emptyResultDraft, type: score })
+    }
+    if (wantsResult && wod && !isSurprise && currentUser && !openedFromShortcut.current) { openedFromShortcut.current = true; setIsResultOpen(true) }
+  }, [wantsResult,wod,isSurprise,currentUser])
+
   function handleLevelChange(level) {
     setSelectedLevel(level)
     saveLevel(level)
@@ -327,22 +275,21 @@ export function Wod({ appContent, currentUser, setActivePage }) {
       return
     }
 
+    const rpe = resultDraft.rpe === '' ? null : Number(resultDraft.rpe)
+    const duration = resultDraft.durationMinutes === '' ? null : Number(resultDraft.durationMinutes)
+    if (rpe !== null && (!Number.isInteger(rpe) || rpe < 1 || rpe > 10) || duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > 600)) { setResultMessage('Revisa esfuerzo (1–10) y duración (1–600 minutos).'); return }
+    input.value.rpe = rpe
+    input.value.durationMinutes = duration
     setIsSubmittingResult(true)
-    const history = await getPersonalRecordHistory(input.value.movement)
-    if (!history.ok && history.status === 'unauthenticated') {
+    input.value.resultContext = resultContext(wod, selectedLevel, resultDraft.type)
+    const history = await getWorkoutResultHistory(input.value.resultContext)
+    if (!history.ok && history.status !== 'offline') {
       setIsSubmittingResult(false)
-      setResultMessage('Tu sesión expiró. Inicia sesión nuevamente.')
+      setResultMessage(history.message)
       return
     }
 
     const previousRecords = history.data ?? []
-    const duplicate = previousRecords.some((record) => record.record_date === wod.date && record.unit === input.value.unit)
-    if (duplicate) {
-      setIsSubmittingResult(false)
-      setResultMessage('Ya registraste un resultado de este tipo para el WOD de hoy.')
-      return
-    }
-
     const sameUnitRecords = previousRecords.filter((record) => record.unit === input.value.unit)
     const bestRecord = sameUnitRecords.find((record) => sameUnitRecords.every((candidate) => !isBetterResult(candidate, record)))
     const isNewPr = isBetterResult(input.value, bestRecord)
@@ -362,23 +309,26 @@ export function Wod({ appContent, currentUser, setActivePage }) {
 
     showToast({
       type: 'success',
-      title: isNewPr ? 'Nuevo PR registrado' : 'Resultado registrado',
-      description: isNewPr ? 'Buena. Este resultado supera tu marca anterior.' : 'Tu resultado quedó guardado.',
+      title: isNewPr && bestRecord ? 'Mejor resultado comparable' : 'Resultado registrado',
+      description: isNewPr && bestRecord ? 'Buena. Este resultado supera tu marca anterior del mismo nivel.' : 'Tu resultado quedó guardado.',
     })
+    onResultSaved?.()
     setResultDraft(emptyResultDraft)
     setResultMessage('')
     setIsResultOpen(false)
   }
 
   return (
-    <div className="space-y-6 pb-24 md:pb-8">
+    <div className="space-y-5 pb-24 md:pb-8">
+      <TrainingSummary currentUser={currentUser} setActivePage={setActivePage} />
+      {wantsResult && !currentUser ? <Card className="p-4"><p className="text-white/80">Inicia sesión para registrar tu resultado del WOD.</p><Button className="mt-3" onClick={() => setActivePage('login')}>Iniciar sesión</Button></Card> : null}
       {state.isLoading ? <LoadingState label="Cargando WOD de hoy" lines={4} /> : null}
 
       {state.message ? (
         <ErrorState title="No pudimos cargar el WOD" description={state.message} onAction={() => window.location.reload()} />
       ) : null}
 
-      {!state.isLoading && !state.message && isSurprise ? <WodSurprise today={todayLabel} /> : null}
+      {!state.isLoading && !state.message && isSurprise ? <WodSurprise today={todayLabel} hidden={Boolean(wod?.isHidden)} /> : null}
 
       {!state.isLoading && wod && !isSurprise ? (
         <>
@@ -388,14 +338,14 @@ export function Wod({ appContent, currentUser, setActivePage }) {
                 <Badge state="neutral">WOD de hoy</Badge>
                 <p className="text-sm font-semibold text-text-muted">{todayLabel}</p>
               </div>
-              <h1 className="mt-4 text-3xl font-black leading-tight text-text-primary sm:text-4xl">{wod.title}</h1>
+              <h2 className="mt-4 text-3xl font-black leading-tight text-text-primary sm:text-4xl">{wod.title}</h2>
               <p className="mt-2 text-base leading-7 text-text-secondary">{wod.type}</p>
               {wod.focus ? <p className="mt-3 text-sm leading-6 text-text-muted">{wod.focus}</p> : null}
             </div>
             <div className="grid grid-cols-2 gap-0 border-b border-border-default sm:grid-cols-4">
               <div className="p-4">
                 <p className="text-xs font-bold uppercase tracking-[0.12em] text-text-muted">Fecha</p>
-                <p className="mt-1 font-black text-text-primary">{wod.date}</p>
+                <p className="mt-1 font-black text-text-primary">{formatCalendarDate(wod.date)}</p>
               </div>
               <div className="border-l border-border-default p-4">
                 <p className="text-xs font-bold uppercase tracking-[0.12em] text-text-muted">Tipo</p>
@@ -422,15 +372,15 @@ export function Wod({ appContent, currentUser, setActivePage }) {
                   Registrar resultado
                 </Button>
                 {canUseAdminMode ? (
-                  <Button type="button" variant="secondary" size="lg" onClick={() => setActivePage?.('admin')}>
-                    Editar WOD en admin
+                  <Button type="button" variant="secondary" size="lg" onClick={() => setActivePage?.(currentUser?.role === 'admin' ? 'admin' : 'coach')}>
+                    {currentUser?.role === 'admin' ? 'Editar WOD' : 'Abrir modo Coach'}
                   </Button>
                 ) : null}
               </div>
             </div>
           </Card>
 
-          <div className="mx-auto w-full max-w-4xl space-y-3">
+          <div id="wod-sections" role="tabpanel" aria-label={`Prescripción ${selectedLevel}`} tabIndex={0} className="mx-auto w-full max-w-4xl space-y-3">
             {sections.map((section) => (
               <TrainingSection key={section.id} {...section} />
             ))}
@@ -438,6 +388,10 @@ export function Wod({ appContent, currentUser, setActivePage }) {
         </>
       ) : null}
 
+      {savedResults.length ? <Card className="p-5">
+        <h2 className="text-xl font-black text-white">Tus resultados · {selectedLevel}</h2>
+        <ul className="mt-3 space-y-2">{savedResults.map(record => <li key={record.id} className="text-white/75">{formatCalendarDate(record.record_date)} · {formatRecordValue(record)}</li>)}</ul>
+      </Card> : null}
       <Dialog
         isOpen={isResultOpen}
         onClose={() => setIsResultOpen(false)}
@@ -466,4 +420,19 @@ export function Wod({ appContent, currentUser, setActivePage }) {
       </Dialog>
     </div>
   )
+}
+
+export function Wod(props) {
+  const query = new URLSearchParams(props.locationSearch ?? window.location.search)
+  const requestedView = query.get('action') === 'result' ? 'today' : ['history','progress'].includes(query.get('view')) ? query.get('view') : 'today'
+  const [localView,setView] = useState(requestedView)
+  const view = props.locationSearch === undefined ? localView : requestedView
+  const [revision,setRevision] = useState(0)
+  return <div className="space-y-5">
+    <Tabs label="Secciones de Entrenamiento" items={[{id:'today',label:'Hoy'},{id:'history',label:'Historial'},{id:'progress',label:'Progreso'}]} value={view} onChange={next=>{setView(next);props.setActivePage?.('wod',{view:next})}} panelId="training-panel" />
+    <div id="training-panel" role="tabpanel" aria-label={view==='today'?'Entrenamiento de hoy':view==='history'?'Historial de entrenamiento':'Progreso de entrenamiento'} tabIndex={0}>
+      <section hidden={view!=='today'}><TodayWod {...props} onResultSaved={()=>setRevision(n=>n+1)} /></section>
+      {view!=='today'?<TrainingProgress key={props.currentUser?.id??'guest'} currentUser={props.currentUser} view={view} revision={revision}/>:null}
+    </div>
+  </div>
 }

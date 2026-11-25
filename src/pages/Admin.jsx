@@ -1,3 +1,9 @@
+import { RegistrationDeliveryStatus } from '../components/admin/RegistrationDeliveryStatus.jsx'
+import { gymConfig } from '../config/gymConfig.js'
+import { ManagementInsights } from '../components/admin/ManagementInsights.jsx'
+import { captureFormSave } from '../utils/formProtection.js'
+import { renewalCandidates, weeklyOccupancy as calculateWeeklyOccupancy, monthlyAttendance } from '../utils/metricDefinitions.js'
+import { formatRecordValue, formatStatus } from '../utils/displayFormats.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { buildBirthdayGreeting, formatBirthdayDayMonth } from '../utils/birthdays.js'
 import { defaultAppText } from '../utils/adminContent.js'
@@ -31,11 +37,14 @@ import {
 } from '../constants/adminConstants.js'
 import { formatDate, formatMoney, getChileDateString, getDateTimeValue, toTime } from '../utils/adminFormatters.js'
 import { addDays, calculateDaysBetween, getChileDayOfWeek, getMembershipTokens, getPlanTokenTotal } from '../utils/adminMetrics.js'
+import { formatScheduleTime, isUnlimitedSchedule } from '../utils/classSchedule.js'
 import {
   AdminMobileModuleNav,
   AdminPageHeader,
 } from '../components/admin/AdminDashboard.jsx'
 import { AdminPasswordModal } from '../components/admin/AdminPasswordModal.jsx'
+import { AdminMembershipActionDialog } from '../components/admin/AdminMembershipActionDialog.jsx'
+import { AdminIcon } from '../components/admin/AdminIcon.jsx'
 import { AdminSidebar, QuickActionButton } from '../components/admin/AdminUi.jsx'
 import { AdminBirthdaysModule } from '../components/admin/modules/AdminBirthdaysModule.jsx'
 import { AdminCommunicationsModule } from '../components/admin/modules/AdminCommunicationsModule.jsx'
@@ -66,10 +75,80 @@ function buildWhatsAppUrl(phone, credentials) {
   return `https://wa.me/${chilePhone}?text=${encodeURIComponent(text)}`
 }
 
+function getRpcPayload(data) {
+  return Array.isArray(data) ? data[0] ?? {} : data ?? {}
+}
+
+function buildTokenSummary({ isUnlimited, total, used = 0, available }) {
+  if (isUnlimited || total === null) return 'Ilimitados · no descuenta · disponibles ilimitados'
+  const safeTotal = Number(total ?? 0)
+  const safeUsed = Number(used ?? 0)
+  const safeAvailable = Number(available ?? Math.max(safeTotal - safeUsed, 0))
+  return `${safeTotal} totales · ${safeUsed} usados · ${safeAvailable} disponibles`
+}
+
+function getMembershipActionCopy(kind, nextStatus) {
+  if (kind === 'activate') return {
+    title: 'Confirmar activación',
+    description: 'Revisa el nuevo ciclo antes de activar el plan.',
+    confirmLabel: 'Activar plan',
+    warning: 'Si el alumno tiene otro plan activo, ese ciclo pasará al historial.',
+  }
+  if (kind === 'simulate') return {
+    title: 'Confirmar pago de prueba',
+    description: 'Esta prueba crea una membresía real de 30 días.',
+    confirmLabel: 'Confirmar prueba',
+    warning: 'Úsalo solo cuando quieras registrar un pago aprobado de prueba.',
+  }
+  if (kind === 'renew') return {
+    title: 'Confirmar renovación',
+    description: 'Revisa el nuevo período y sus tokens antes de continuar.',
+    confirmLabel: 'Renovar plan',
+    warning: 'El ciclo actual pasará al historial y los tokens anteriores no se acumularán.',
+  }
+  if (kind === 'extend') return {
+    title: 'Confirmar extensión',
+    description: 'La vigencia actual se extenderá por 7 días.',
+    confirmLabel: 'Extender 7 días',
+    warning: 'Los tokens y el resto de la membresía no cambiarán.',
+  }
+  if (nextStatus === 'cancelled') return {
+    title: 'Confirmar cancelación',
+    description: 'La membresía dejará de estar disponible para reservar.',
+    confirmLabel: 'Cancelar plan',
+    warning: 'Esta acción cambia inmediatamente el estado del plan.',
+    destructive: true,
+  }
+  if (nextStatus === 'paused') return {
+    title: 'Confirmar pausa',
+    description: 'El plan quedará congelado hasta que un administrador lo reactive.',
+    confirmLabel: 'Pausar plan',
+    warning: 'La vigencia no se extenderá automáticamente durante la pausa.',
+  }
+  return {
+    title: 'Confirmar reactivación',
+    description: 'El alumno recuperará el acceso a su plan actual.',
+    confirmLabel: 'Reactivar plan',
+  }
+}
+
+function getMembershipReceiptTitle(kind, nextStatus) {
+  if (kind === 'activate') return 'Plan activado correctamente'
+  if (kind === 'simulate') return 'Pago de prueba aprobado y plan activado'
+  if (kind === 'renew') return 'Plan renovado correctamente'
+  if (kind === 'extend') return 'Plan extendido correctamente'
+  if (nextStatus === 'cancelled') return 'Plan cancelado correctamente'
+  if (nextStatus === 'paused') return 'Plan pausado correctamente'
+  return 'Plan reactivado correctamente'
+}
+
 export function Admin({ currentUser, setActivePage, onContentChange }) {
   const [activeSection, setActiveSection] = useState('overview')
-  const [openModules, setOpenModules] = useState(['inicio', 'clases', 'alumnos'])
+  const [activeModuleId, setActiveModuleId] = useState('inicio')
+  const [openModules, setOpenModules] = useState(['inicio'])
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(true)
+  const [manualReservationError, setManualReservationError] = useState('')
   const [globalQuery, setGlobalQuery] = useState('')
   const [pendingFocusTarget, setPendingFocusTarget] = useState('')
   const [dismissedAlertIds, setDismissedAlertIds] = useState([])
@@ -153,19 +232,25 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
   const [textDraft, setTextDraft] = useState(defaultAppText)
   const [policyDraft, setPolicyDraft] = useState({
     membershipDurationDays: '30', reservationWindowDays: '7', reservationClosesMinutes: '15',
-    cancellationRefundMinutes: '45', arrivalToleranceMinutes: '10', defaultClassCapacity: '12', fullDailyLimit: '1',
+    cancellationRefundMinutes: '45', arrivalToleranceMinutes: '10', defaultClassCapacity: String(gymConfig.operations.defaultClassCapacity), fullDailyLimit: '1',
   })
   const [createdCredentials, setCreatedCredentials] = useState(null)
   const [passwordStudent, setPasswordStudent] = useState(null)
+  const [membershipAction, setMembershipAction] = useState(null)
+  const [membershipReceipt, setMembershipReceipt] = useState(null)
+  const [isConfirmingMembership, setIsConfirmingMembership] = useState(false)
   const contentTopRef = useRef(null)
+  const mobileNavigationRef = useRef(null)
   const createStudentRef = useRef(null)
   const membershipsOverviewRef = useRef(null)
   const membershipActivateRef = useRef(null)
   const membershipEditRef = useRef(null)
   const membershipHistoryRef = useRef(null)
   const tokenMovementsRef = useRef(null)
+  const membershipReceiptRef = useRef(null)
   const manualReservationRef = useRef(null)
   const scrollTimeoutRef = useRef(null)
+  const highlightTimeoutRef = useRef(null)
   const hasHydratedTextDraftRef = useRef(false)
   const isTextDraftDirtyRef = useRef(false)
 
@@ -201,6 +286,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   useEffect(() => () => {
     if (scrollTimeoutRef.current) window.clearTimeout(scrollTimeoutRef.current)
+    if (highlightTimeoutRef.current) window.clearTimeout(highlightTimeoutRef.current)
   }, [])
 
   const activeMembershipByProfile = useMemo(() => {
@@ -236,7 +322,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   const totals = useMemo(() => {
     const activeStudents = adminData.profiles.filter((profile) => profile.status === 'active').length
-    const expiredMemberships = adminData.memberships.filter((membership) => membership.status === 'expired' || membership.end_date < todayDate).length
+    const expiredMemberships = renewalCandidates(adminData.profiles, adminData.memberships, todayDate).length
     const todayReservations = adminData.reservations.filter((reservation) => (
       reservation.reservation_date === todayDate && ['reserved', 'attended'].includes(reservation.status)
     )).length
@@ -258,7 +344,6 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     }
   }, [adminData, todayDate])
 
-  const currentModuleId = getAdminModuleId(activeSection)
   const failedDataKeys = useMemo(() => new Set(sectionErrors.map((error) => error.key)), [sectionErrors])
   const hasDataError = useCallback((key) => failedDataKeys.has(key), [failedDataKeys])
   const todayDayOfWeek = getChileDayOfWeek()
@@ -297,18 +382,20 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
         ))
         const reserved = classReservations.length
         const attended = classReservations.filter((reservation) => reservation.status === 'attended').length
-        const maxSpots = Number(classItem.max_spots ?? 12)
-        const occupancy = maxSpots > 0 ? reserved / maxSpots : 0
+        const maxSpots = Number(classItem.max_spots ?? gymConfig.operations.defaultClassCapacity)
+        const unlimitedCapacity = isUnlimitedSchedule(classItem)
+        const occupancy = !unlimitedCapacity && maxSpots > 0 ? reserved / maxSpots : 0
 
         return {
           id: classItem.id,
-          time: toTime(classItem.time),
+          time: formatScheduleTime(classItem) || toTime(classItem.time),
           name: classItem.class_name ?? 'Clase KUPAN',
           coach: classItem.coach || 'Sin coach asignado',
           reserved,
           attended,
-          maxSpots,
-          status: reserved >= maxSpots ? 'Completa' : occupancy >= 0.8 ? 'Alta ocupación' : 'Disponible',
+          maxSpots: unlimitedCapacity ? null : maxSpots,
+          unlimitedCapacity,
+          status: unlimitedCapacity ? 'Acceso abierto' : reserved >= maxSpots ? 'Completa' : occupancy >= 0.8 ? 'Alta ocupación' : 'Disponible',
           wodStatus: todayWod ? 'Publicado' : 'Pendiente',
         }
       })
@@ -331,7 +418,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     const alerts = []
     const missingCoachClasses = todayClasses?.filter((classItem) => classItem.coach === 'Sin coach asignado' || classItem.coach.toLowerCase().includes('por definir')) ?? []
     const highOccupancyClasses = todayClasses?.filter((classItem) => classItem.status === 'Alta ocupación' || classItem.status === 'Completa') ?? []
-    const expiredMemberships = hasDataError('memberships') ? [] : adminData.memberships.filter((membership) => membership.status === 'expired' || membership.end_date < todayDate)
+    const expiredMemberships = hasDataError('memberships') ? [] : renewalCandidates(adminData.profiles, adminData.memberships, todayDate)
     const pendingPayments = hasDataError('memberships') ? [] : adminData.memberships.filter((membership) => membership.payment_status === 'pending')
     const incompleteProfiles = hasDataError('profiles') ? [] : adminData.profiles.filter((profile) => !profile.phone || !profile.birth_date)
 
@@ -363,7 +450,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       alerts.push({
         id: 'expired-memberships',
         label: 'Planes y pagos',
-        title: `${expiredMemberships.length} plan(es) vencidos`,
+        title: `${expiredMemberships.length} alumno(s) por renovar`,
         description: 'Hay alumnos con membresía vencida. Revisa renovaciones o estados de pago.',
         priority: 'high',
         priorityLabel: 'Alto',
@@ -411,13 +498,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
   }, [adminData.memberships, adminData.profiles, dismissedAlertIds, hasDataError, todayClasses, todayDate, tomorrowWod])
 
   const weeklyOccupancy = useMemo(() => {
-    const activeClasses = adminData.schedule.filter((classItem) => classItem.active)
-    const capacity = activeClasses.reduce((sum, classItem) => sum + Number(classItem.max_spots ?? 12), 0)
-    const reserved = adminData.reservations.filter((reservation) => (
-      reservation.status !== 'cancelled' && reservation.reservation_date >= todayDate
-    )).length
-    if (capacity === 0) return 0
-    return Math.min(Math.round((reserved / capacity) * 100), 100)
+    return calculateWeeklyOccupancy(adminData.schedule, adminData.reservations, todayDate)
   }, [adminData.reservations, adminData.schedule, todayDate])
 
   const newStudentsThisMonth = useMemo(() => {
@@ -430,7 +511,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       id: `reservation-${reservation.id}`,
       type: reservation.status === 'cancelled' ? 'Cancelación' : 'Reserva',
       title: reservation.profile?.full_name ?? 'Alumno KUPAN',
-      detail: `${reservation.class_schedule?.class_name ?? 'Clase'} · ${formatDate(reservation.reservation_date)} · ${reservation.status}`,
+      detail: `${reservation.class_schedule?.class_name ?? 'Clase'} · ${formatDate(reservation.reservation_date)} · ${formatStatus(reservation.status)}`,
       sortDate: getDateTimeValue(reservation.reservation_date, reservation.class_schedule?.time),
     }))
 
@@ -438,7 +519,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       id: `membership-${membership.id}`,
       type: 'Membresía',
       title: membership.profile?.full_name ?? 'Alumno KUPAN',
-      detail: `${membership.plan?.name ?? 'Plan'} · ${membership.status} · vence ${formatDate(membership.end_date)}`,
+      detail: `${membership.plan?.name ?? 'Plan'} · ${formatStatus(membership.status)} · vence ${formatDate(membership.end_date)}`,
       sortDate: membership.updated_at ?? membership.created_at ?? membership.start_date,
     }))
 
@@ -452,9 +533,9 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
     const prItems = adminData.prs.slice(0, 3).map((record) => ({
       id: `pr-${record.id}`,
-      type: 'PR',
+      type: 'Marca registrada',
       title: record.profile?.full_name ?? 'Atleta KUPAN',
-      detail: `${record.movement} · ${record.value} ${record.unit}`,
+      detail: `${record.movement} · ${formatRecordValue(record)}`,
       sortDate: record.created_at ?? record.record_date,
     }))
 
@@ -497,14 +578,14 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     totalStudents: hasDataError('profiles') ? 'No disponible' : `${totals.students} registrados`,
     todayReservations: hasDataError('reservations') ? 'Sin cargar' : totals.todayReservations,
     todayClasses: hasDataError('schedule') ? 'No disponible' : `${todayClasses?.length ?? 0} clases`,
-    weeklyOccupancy: hasDataError('reservations') || hasDataError('schedule') ? 'Sin cargar' : `${weeklyOccupancy}%`,
-    expiredMemberships: hasDataError('memberships') ? 'Sin cargar' : totals.expiredMemberships,
+    weeklyOccupancy: hasDataError('reservations') || hasDataError('schedule') ? 'Sin cargar' : weeklyOccupancy === null ? 'Sin datos' : `${weeklyOccupancy}%`,
+    expiredMemberships: hasDataError('memberships') || hasDataError('profiles') ? 'Sin cargar' : totals.expiredMemberships,
     upcomingExpirations: hasDataError('memberships') ? 'Sin cargar' : upcomingExpirations.length,
     newStudentsThisMonth: hasDataError('profiles') ? 'Sin cargar' : newStudentsThisMonth,
     pendingPayments: hasDataError('operationalMetrics') ? 'Sin cargar' : Number(adminData.operationalMetrics?.pending_payments ?? 0),
     confirmedIncome: hasDataError('operationalMetrics') ? 'Sin cargar' : Number(adminData.operationalMetrics?.confirmed_income ?? 0),
     averageTicket: hasDataError('operationalMetrics') ? 'Sin cargar' : Number(adminData.operationalMetrics?.average_ticket ?? 0),
-    noShowRate: hasDataError('operationalMetrics') ? 'Sin cargar' : `${Number(adminData.operationalMetrics?.no_show_rate ?? 0).toFixed(1)}%`,
+    noShowRate: hasDataError('reservations') ? 'Sin cargar' : monthlyAttendance(adminData.reservations, todayDate).noShowRate === null ? 'Sin datos' : `${monthlyAttendance(adminData.reservations, todayDate).noShowRate.toFixed(1)}%`,
     waitlistCount: hasDataError('operationalMetrics') ? 'Sin cargar' : Number(adminData.operationalMetrics?.waitlist_count ?? 0),
     pendingTrials: hasDataError('operationalMetrics') ? 'Sin cargar' : Number(adminData.operationalMetrics?.pending_trials ?? 0),
   }
@@ -546,7 +627,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     if (!query) return []
 
     return adminNavigationModules
-      .flatMap((module) => module.items.map((item) => ({ ...item, module: module.label })))
+      .flatMap((module) => module.items.map((item) => ({ ...item, module: module.label, moduleId: module.id })))
       .filter((item) => `${item.module} ${item.label} ${item.hint}`.toLowerCase().includes(query))
       .slice(0, 6)
   }, [globalQuery])
@@ -554,34 +635,66 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
   function scrollToTarget(target) {
     const targetMap = {
       top: contentTopRef,
+      menu: mobileNavigationRef,
       'create-student-form': createStudentRef,
       'memberships-overview': membershipsOverviewRef,
       'membership-activate': membershipActivateRef,
       'membership-edit': membershipEditRef,
       'membership-history': membershipHistoryRef,
       'token-movements': tokenMovementsRef,
+      'membership-receipt': membershipReceiptRef,
       'manual-reservation': manualReservationRef,
     }
     const targetRef = targetMap[target] ?? contentTopRef
 
     if (scrollTimeoutRef.current) window.clearTimeout(scrollTimeoutRef.current)
     scrollTimeoutRef.current = window.setTimeout(() => {
-      targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const targetNode = targetRef.current
+      if (targetNode) {
+        const header = document.querySelector('.k-app-header')
+        const headerHeight = header && window.getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().height : 0
+        const toolbarHeight = target !== 'menu' && window.matchMedia('(max-width: 1023px)').matches
+          ? mobileNavigationRef.current?.getBoundingClientRect().height ?? 0 : 0
+        window.scrollTo({ top: window.scrollY + targetNode.getBoundingClientRect().top - headerHeight - toolbarHeight - 12, behavior: 'instant' })
+      }
+      targetNode?.focus?.({ preventScroll: true })
+      if (targetNode) {
+        targetNode.classList.add('k-admin-target-highlight')
+        if (highlightTimeoutRef.current) window.clearTimeout(highlightTimeoutRef.current)
+        highlightTimeoutRef.current = window.setTimeout(() => {
+          targetNode.classList.remove('k-admin-target-highlight')
+          highlightTimeoutRef.current = null
+        }, 1800)
+      }
       scrollTimeoutRef.current = null
     }, 80)
   }
 
   function navigateAdmin(item) {
+    const resolvedModuleId = item.moduleId
+      ?? adminNavigationModules.find((module) => module.items.some((candidate) => (
+        candidate.id === item.id && (candidate.target ?? '') === (item.target ?? '')
+      )))?.id
+      ?? getAdminModuleId(item.id)
+
+    setIsMobileMenuOpen(false)
     setActiveSection(item.id)
+    setActiveModuleId(resolvedModuleId)
+    setOpenModules([resolvedModuleId])
     setPendingFocusTarget(item.target ?? (item.id === 'create-student' ? 'create-student-form' : 'top'))
     setGlobalQuery('')
+  }
+
+  function toggleMobileMenu() {
+    setIsMobileMenuOpen((current) => !current)
+    setPendingFocusTarget(isMobileMenuOpen ? 'top' : 'menu')
   }
 
   function toggleAdminModule(moduleId) {
     setOpenModules((current) => (
       current.includes(moduleId)
-        ? current.filter((item) => item !== moduleId)
-        : [...current, moduleId]
+        ? []
+        : [moduleId]
     ))
   }
 
@@ -609,7 +722,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       reservationClosesMinutes: read('reservation_closes_minutes', '15'),
       cancellationRefundMinutes: read('cancellation_refund_minutes', '45'),
       arrivalToleranceMinutes: read('arrival_tolerance_minutes', '10'),
-      defaultClassCapacity: read('default_class_capacity', '12'),
+      defaultClassCapacity: read('default_class_capacity', String(gymConfig.operations.defaultClassCapacity)),
       fullDailyLimit: read('full_daily_limit', '1'),
     })
   }, [])
@@ -694,9 +807,11 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   async function savePlan(event) {
     event.preventDefault()
+    const acknowledgeSave = captureFormSave(event.currentTarget)
     if (!(await ensureFreshAdmin())) return
     const result = await persistPlan(planDraft)
     if (!result.success) return showError('No pudimos guardar el plan.')
+    acknowledgeSave()
     setPlanDraft(createEmptyPlanDraft())
     showSuccess('Plan guardado correctamente.')
     await reloadAffectedSections(result.affectedSections)
@@ -723,11 +838,11 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     })
   }
 
-  async function saveMembership(event) {
-    event.preventDefault()
-    if (!(await ensureFreshAdmin())) return
+  function openMembershipActivationReview(kind = 'activate') {
+    clearFeedback()
     const selectedPlan = adminData.plans.find((plan) => plan.id === membershipDraft.plan_id)
-    const payload = buildMembershipActivationPayload(membershipDraft, selectedPlan)
+    const reviewDraft = kind === 'simulate' ? { ...membershipDraft, classes_used: 0 } : { ...membershipDraft }
+    const payload = buildMembershipActivationPayload(reviewDraft, selectedPlan)
     const classesTotal = payload.classes_total
     const initialClassesUsed = payload.classes_used
 
@@ -756,16 +871,32 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       return
     }
 
-    const result = await persistMembership(membershipDraft, selectedPlan)
+    const profile = adminData.profiles.find((item) => item.id === payload.profile_id)
+    const copy = getMembershipActionCopy(kind)
+    setMembershipAction({
+      ...copy,
+      kind,
+      draft: reviewDraft,
+      payload,
+      plan: selectedPlan,
+      profile,
+      studentName: profile?.full_name ?? 'Alumno KUPAN',
+      planName: selectedPlan.name,
+      startDate: payload.start_date,
+      endDate: payload.end_date,
+      startDateLabel: formatDate(payload.start_date),
+      endDateLabel: formatDate(payload.end_date),
+      tokenSummary: buildTokenSummary({
+        isUnlimited: selectedPlan.is_unlimited,
+        total: payload.classes_total,
+        used: payload.classes_used,
+      }),
+    })
+  }
 
-    if (!result.success) {
-      showError(`No pudimos crear la membresia: ${result.error?.message ?? 'Error desconocido'}`)
-      return
-    }
-
-    setMembershipDraft(createEmptyMembershipDraft())
-    showSuccess(initialClassesUsed > 0 ? 'Plan activado con tokens ya usados registrados.' : 'Membresía creada correctamente.')
-    await reloadAffectedSections(result.affectedSections)
+  function saveMembership(event) {
+    event.preventDefault()
+    openMembershipActivationReview('activate')
   }
 
   function startEditMembership(membership) {
@@ -833,43 +964,88 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     await reloadAffectedSections(result.affectedSections)
   }
 
-  async function updateMembershipStatus(membership, status) {
-    if (!(await ensureFreshAdmin())) return
-    const result = await persistMembershipStatus(membership, status)
+  function requestMembershipAction(kind, membership, nextStatus = '') {
+    clearFeedback()
+    const profile = adminData.profiles.find((item) => item.id === membership.profile_id) ?? membership.profile
+    const plan = adminData.plans.find((item) => item.id === membership.plan_id) ?? membership.plan
+    const currentTokens = getMembershipTokens({ ...membership, plan })
+    const startDate = kind === 'renew' ? todayDate : membership.start_date
+    const endDate = kind === 'renew'
+      ? addDays(todayDate, 30)
+      : kind === 'extend'
+        ? addDays(membership.end_date, 7)
+        : membership.end_date
+    const usedTokens = kind === 'renew' ? 0 : membership.classes_used ?? 0
+    const totalTokens = plan?.is_unlimited ? null : membership.classes_total ?? currentTokens.total
+    const copy = getMembershipActionCopy(kind, nextStatus)
 
-    if (!result.success) {
-      showError(`No pudimos cambiar estado de membresia: ${result.error?.message ?? 'Error desconocido'}`)
-      return
-    }
-
-    showSuccess(`Membresia actualizada a ${status}.`)
-    await reloadAffectedSections(result.affectedSections)
+    setMembershipAction({
+      ...copy,
+      kind,
+      nextStatus,
+      membership,
+      plan,
+      profile,
+      studentName: profile?.full_name ?? 'Alumno KUPAN',
+      planName: plan?.name ?? 'Plan KUPAN',
+      startDate,
+      endDate,
+      startDateLabel: formatDate(startDate),
+      endDateLabel: formatDate(endDate),
+      tokenSummary: buildTokenSummary({
+        isUnlimited: plan?.is_unlimited,
+        total: totalTokens,
+        used: usedTokens,
+      }),
+    })
   }
 
-  async function renewMembership(membership) {
-    if (!(await ensureFreshAdmin())) return
-    const result = await persistMembershipRenewal(membership)
+  async function confirmMembershipAction() {
+    const action = membershipAction
+    if (!action || isConfirmingMembership) return
 
-    if (!result.success) {
-      showError(`No pudimos renovar la membresia: ${result.error?.message ?? 'Error desconocido'}`)
+    setIsConfirmingMembership(true)
+    if (!(await ensureFreshAdmin())) {
+      setIsConfirmingMembership(false)
+      setMembershipAction(null)
       return
     }
 
-    showSuccess('Plan renovado. Se creo un nuevo ciclo de 30 dias sin acumular tokens anteriores.')
-    await reloadAffectedSections(result.affectedSections)
-  }
+    let result
+    if (action.kind === 'activate') result = await persistMembership(action.draft, action.plan)
+    if (action.kind === 'simulate') result = await persistApprovedPaymentSimulation(action.draft, action.plan)
+    if (action.kind === 'renew') result = await persistMembershipRenewal(action.membership, action.startDate)
+    if (action.kind === 'extend') result = await persistMembershipExtension(action.membership)
+    if (action.kind === 'status') result = await persistMembershipStatus(action.membership, action.nextStatus)
 
-  async function extendMembershipSevenDays(membership) {
-    if (!(await ensureFreshAdmin())) return
-    const result = await persistMembershipExtension(membership)
-
-    if (!result.success) {
-      showError(`No pudimos extender la membresia: ${result.error?.message ?? 'Error desconocido'}`)
+    if (!result?.success) {
+      setIsConfirmingMembership(false)
+      setMembershipAction(null)
+      showError(`No pudimos actualizar el plan: ${result?.error?.message ?? 'Error desconocido'}`)
+      scrollToTarget('top')
       return
     }
 
-    showSuccess('Membresia extendida 7 dias.')
+    const rpcPayload = getRpcPayload(result.data)
+    const isUnlimited = Boolean(action.plan?.is_unlimited) || rpcPayload.classes_total === null
+    const total = Object.hasOwn(rpcPayload, 'classes_total') ? rpcPayload.classes_total : (isUnlimited ? null : action.membership?.classes_total ?? action.payload?.classes_total)
+    const used = Object.hasOwn(rpcPayload, 'classes_used') ? rpcPayload.classes_used : (action.kind === 'renew' ? 0 : action.membership?.classes_used ?? action.payload?.classes_used ?? 0)
+    const available = Object.hasOwn(rpcPayload, 'available_tokens') ? rpcPayload.available_tokens : undefined
+    const finalEndDate = rpcPayload.end_date ?? action.endDate
+
+    setMembershipReceipt({
+      title: getMembershipReceiptTitle(action.kind, action.nextStatus),
+      studentName: action.studentName,
+      planName: action.planName,
+      startDateLabel: formatDate(action.startDate),
+      endDateLabel: formatDate(finalEndDate),
+      tokenSummary: buildTokenSummary({ isUnlimited, total, used, available }),
+    })
+    setMembershipAction(null)
+    if (['activate', 'simulate'].includes(action.kind)) setMembershipDraft(createEmptyMembershipDraft())
     await reloadAffectedSections(result.affectedSections)
+    setIsConfirmingMembership(false)
+    setPendingFocusTarget('membership-receipt')
   }
 
   async function adjustMembershipTokens(membership) {
@@ -906,10 +1082,12 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   async function saveWod(event) {
     event.preventDefault()
+    const acknowledgeSave = captureFormSave(event.currentTarget)
     if (!(await ensureFreshAdmin())) return
     saveWodDraftNow()
     const result = await persistWod(wodDraft)
     if (!result.success) return showError('No pudimos guardar el WOD.')
+    acknowledgeSave()
     markWodRemoteSaveSuccessful()
     setWodDraft(createEmptyWodDraft())
     showSuccess('WOD guardado correctamente.')
@@ -948,9 +1126,11 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   async function saveSchedule(event) {
     event.preventDefault()
+    const acknowledgeSave = captureFormSave(event.currentTarget)
     if (!(await ensureFreshAdmin())) return
     const result = await persistSchedule(scheduleDraft)
     if (!result.success) return showError('No pudimos guardar el horario.')
+    acknowledgeSave()
     setScheduleDraft(createEmptyScheduleDraft())
     showSuccess('Horario guardado correctamente.')
     await reloadAffectedSections(result.affectedSections)
@@ -971,18 +1151,23 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       id: classItem.id,
       day_of_week: classItem.day_of_week,
       time: classItem.time.slice(0, 5),
+      end_time: classItem.end_time?.slice(0, 5) ?? '',
       class_name: classItem.class_name,
       coach: classItem.coach ?? '',
       max_spots: classItem.max_spots,
+      is_open_access: Boolean(classItem.is_open_access),
+      unlimited_capacity: Boolean(classItem.unlimited_capacity),
       active: classItem.active,
     })
   }
 
   async function savePost(event) {
     event.preventDefault()
+    const acknowledgeSave = captureFormSave(event.currentTarget)
     if (!(await ensureFreshAdmin())) return
     const result = await persistPost(postDraft)
     if (!result.success) return showError('No pudimos guardar la publicacion.')
+    acknowledgeSave()
     setPostDraft(createEmptyPostDraft())
     showSuccess('Publicación guardada correctamente.')
     await reloadAffectedSections(result.affectedSections)
@@ -1028,6 +1213,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   async function savePolicies(event) {
     event.preventDefault()
+    const acknowledgeSave = captureFormSave(event.currentTarget)
     if (!(await ensureFreshAdmin())) return
     const invalid = Object.values(policyDraft).some((value) => !Number.isInteger(Number(value)) || Number(value) < 1)
     if (invalid) return showError('Todas las políticas deben ser números enteros mayores que cero.')
@@ -1038,6 +1224,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
     }
     const result = await persistTexts(policyDraft, keys)
     if (!result.success) return showError(result.message || 'No pudimos guardar las políticas.')
+    acknowledgeSave()
     showSuccess('Políticas operativas guardadas.')
     await reloadSection('settings')
   }
@@ -1057,12 +1244,15 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
   async function saveManualReservation(event) {
     event.preventDefault()
+    setManualReservationError('')
     if (!(await ensureFreshAdmin())) return
     clearFeedback()
     const result = await persistManualReservation(manualReservationDraft)
 
     if (!result.success) {
+      setManualReservationError(result.message)
       showError(result.message)
+      scrollToTarget('manual-reservation')
       return
     }
 
@@ -1073,27 +1263,11 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
       class_schedule_id: current.class_schedule_id,
     }))
     await reloadAffectedSections(result.affectedSections)
+    scrollToTarget('top')
   }
 
-  async function simulateApprovedPayment() {
-    if (!(await ensureFreshAdmin())) return
-    clearFeedback()
-
-    if (!membershipDraft.profile_id || !membershipDraft.plan_id) {
-      showError('Selecciona alumno y plan para simular un pago aprobado.')
-      return
-    }
-
-    const result = await persistApprovedPaymentSimulation(membershipDraft)
-
-    if (!result.success) {
-      showError(result.message || 'No pudimos simular el pago. Revisa la Edge Function payment-webhook.')
-      return
-    }
-
-    showSuccess('Pago simulado aprobado. Membresia activada por 30 dias.')
-    setMembershipDraft(createEmptyMembershipDraft())
-    await reloadAffectedSections(result.affectedSections)
+  function simulateApprovedPayment() {
+    openMembershipActivationReview('simulate')
   }
 
   async function createStudent(event) {
@@ -1116,10 +1290,15 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
     if (!result.success) {
       showError(result.message || 'No pudimos crear el alumno. Revisa la Edge Function y tu sesion admin.')
+      if (result.data?.partial) {
+        if (result.data.temporary_password) setCreatedCredentials({email:result.data.email,password:result.data.temporary_password,phone:result.data.phone})
+        setStudentDraft(createEmptyStudentDraft())
+        await reloadAffectedSections(result.affectedSections)
+      }
       return
     }
 
-    showSuccess('Alumno creado correctamente.')
+    showSuccess(result.data.warning || 'Alumno creado correctamente. Revisa el estado del correo de bienvenida.')
     setCreatedCredentials({
       email: result.data.email,
       password: result.data.temporary_password,
@@ -1194,85 +1373,25 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
   }
 
   return (
-    <div className="space-y-6 pb-24 lg:pb-0">
+    <div className="flex flex-col gap-6 pb-24 lg:pb-0">
+      <div className={activeSection === 'overview' ? '' : 'hidden lg:block'}>
       <AdminPageHeader
         dateLabel={`${todayLabel} · ${formatDate(todayDate)}`}
         greeting={`Hola ${activeUser?.name ?? 'equipo KUPAN'}, revisa lo importante de hoy y resuelve rápido lo pendiente.`}
         status={todayClasses === null ? 'No pudimos cargar clases o reservas. Actualiza datos para reintentar.' : todayClasses.length > 0 ? `${todayClasses.length} clase(s) programadas hoy · ${totals.todayReservations} reservas` : 'Hoy no hay clases activas programadas.'}
         onAction={navigateAdmin}
       />
+      </div>
 
-      <section className="k-card p-4">
-        <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.18em] text-kupan-flame">Datos en vivo</p>
-            <p className="mt-1 text-sm font-bold leading-6 text-white/65">Panel conectado a los datos del box y protegido por permisos de acceso.</p>
-          </div>
-          <button type="button" className="k-button min-h-12 w-full lg:w-auto" onClick={refreshData} disabled={isLoading || isRefreshing}>
-            {isLoading || isRefreshing ? 'Actualizando...' : 'Actualizar datos'}
-          </button>
-        </div>
-        {lastUpdated ? (
-          <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-white/50">
-            Ultima actualizacion: {new Intl.DateTimeFormat('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(lastUpdated)}
-          </p>
-        ) : null}
-        {message ? (
-          <p className={`mt-3 rounded-lg border p-3 text-sm font-bold text-white ${
-            messageType === 'success' ? 'border-emerald-400/30 bg-emerald-400/10' : 'border-kupan-flame/30 bg-kupan-flame/10'
-          }`}
-          >
-            {message}
-          </p>
-        ) : null}
-        {sectionErrors.length > 0 ? (
-          <div className="mt-3 grid gap-2 md:grid-cols-2">
-            {sectionErrors.map((error) => (
-              <div key={`${error.key}-${error.label}`} className="rounded-lg border border-kupan-flame/30 bg-kupan-flame/10 p-3 text-xs font-bold leading-5 text-white">
-                <p>{error.message}</p>
-                <button
-                  type="button"
-                  className="mt-2 rounded-md border border-white/15 bg-white/10 px-3 py-2 text-[0.68rem] font-black uppercase tracking-[0.12em] text-white disabled:opacity-50"
-                  disabled={Boolean(sectionLoading[error.key])}
-                  onClick={() => reloadSection(error.key)}
-                >
-                  {sectionLoading[error.key] ? 'Reintentando...' : 'Reintentar'}
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </section>
-
-      <section className="k-card p-4">
-        <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
-          <label className="block">
-            <span className="text-xs font-black uppercase tracking-[0.18em] text-kupan-flame">Buscar alumno</span>
-            <input
-              className="mt-2 w-full rounded-lg border border-white/10 bg-black/35 px-4 py-3 text-base font-bold text-white outline-none transition placeholder:text-white/55 focus:border-kupan-ember"
-              type="search"
-              value={studentQuery}
-              placeholder="Nombre, email o telefono..."
-              onChange={(event) => setStudentQuery(event.target.value)}
-            />
-          </label>
-          <p className="text-sm font-black uppercase text-white/60">{filteredProfiles.length} resultados</p>
-        </div>
-        <div className="mt-3 flex gap-2 overflow-x-auto k-scroll-x pb-1">
-          {studentFilters.map((filter) => (
-            <button
-              key={filter.id}
-              type="button"
-              className={`min-w-max rounded-lg px-3 py-2 text-xs font-black uppercase transition ${
-                studentFilter === filter.id ? 'bg-kupan-ember text-white shadow-glow' : 'border border-white/10 bg-white/10 text-white/60 hover:bg-white/15 hover:text-white'
-              }`}
-              onClick={() => setStudentFilter(filter.id)}
-            >
-              {filter.label}
-            </button>
-          ))}
-        </div>
-      </section>
+      <div ref={mobileNavigationRef} tabIndex={-1} className="sticky top-[var(--app-header-height,9rem)] z-10 flex min-h-14 items-center gap-2 rounded-xl border border-white/10 bg-kupan-black/95 p-2 backdrop-blur-2xl lg:hidden" aria-label="Sección de Gestión">
+        <button type="button" className="min-h-11 shrink-0 rounded-lg bg-white/10 px-3 text-sm font-bold text-white" onClick={toggleMobileMenu} aria-label={isMobileMenuOpen ? 'Volver a la sección' : 'Volver a accesos rápidos'}>
+          <span aria-hidden="true">←</span> Volver
+        </button>
+        <p className="min-w-0 flex-1 text-sm font-black uppercase text-white">{isMobileMenuOpen ? 'Accesos rápidos' : currentSectionMeta.label}</p>
+        <button type="button" className="min-h-11 shrink-0 rounded-lg border border-white/15 px-3 text-sm font-bold text-white" aria-expanded={isMobileMenuOpen} aria-controls="admin-quick-access" onClick={toggleMobileMenu}>
+          {isMobileMenuOpen ? 'Cerrar' : 'Menú'}
+        </button>
+      </div>
 
       <div className="grid gap-5 lg:grid-cols-[auto_minmax(0,1fr)]">
 	        <AdminSidebar
@@ -1280,14 +1399,15 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 	          openModules={openModules}
 	          onToggleModule={toggleAdminModule}
 	          activeSection={activeSection}
-	          activeModuleId={currentModuleId}
+	          activeModuleId={activeModuleId}
 	          onNavigate={navigateAdmin}
 	          isCollapsed={isSidebarCollapsed}
+	          isMobileOpen={isMobileMenuOpen}
 	          onToggleCollapse={() => setIsSidebarCollapsed((current) => !current)}
         />
 
-        <div ref={contentTopRef} className="min-w-0 space-y-5 scroll-mt-28">
-          <div className="k-card p-4">
+        <div id="admin-workspace" ref={contentTopRef} className={`min-w-0 space-y-5 outline-none ${isMobileMenuOpen ? 'hidden lg:block' : ''}`} tabIndex={-1}>
+          <div className="k-card hidden p-4 lg:block">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase tracking-[0.22em] text-kupan-flame">
@@ -1299,7 +1419,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
                 <QuickActionButton label="Nuevo alumno" icon="NA" primary onClick={() => navigateAdmin({ id: 'create-student', target: 'create-student-form' })} />
                 <QuickActionButton label="Membresia" icon="ME" onClick={() => navigateAdmin({ id: 'memberships', target: 'membership-activate' })} />
                 <QuickActionButton label="Reservas" icon="RE" onClick={() => navigateAdmin({ id: 'reservations' })} />
-                <QuickActionButton label="Modo Coach" icon="CO" onClick={() => setActivePage('coach')} />
+                <QuickActionButton label="Modo Coach" icon="MC" onClick={() => setActivePage('coach')} />
               </div>
             </div>
 
@@ -1335,6 +1455,80 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
             </div>
           </div>
 
+      <section className="k-card p-4">
+        <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="hidden lg:block">
+            <p className="text-xs font-black uppercase tracking-[0.18em] text-kupan-flame">Datos en vivo</p>
+            <p className="mt-1 text-sm font-bold leading-6 text-white/65">Panel conectado a los datos del box y protegido por permisos de acceso.</p>
+          </div>
+          <button type="button" className="k-button min-h-12 w-full lg:w-auto" onClick={refreshData} disabled={isLoading || isRefreshing}>
+            {isLoading || isRefreshing ? 'Actualizando...' : 'Actualizar datos'}
+          </button>
+        </div>
+        {lastUpdated ? (
+          <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-white/50">
+            Ultima actualizacion: {new Intl.DateTimeFormat('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(lastUpdated)}
+          </p>
+        ) : null}
+        {message ? (
+          <p className={`mt-3 rounded-lg border p-3 text-sm font-bold text-white ${
+            messageType === 'success' ? 'border-emerald-400/30 bg-emerald-400/10' : 'border-kupan-flame/30 bg-kupan-flame/10'
+          }`}
+          role="status"
+          aria-live="polite"
+          >
+            {message}
+          </p>
+        ) : null}
+        {sectionErrors.length > 0 ? (
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {sectionErrors.map((error) => (
+              <div key={`${error.key}-${error.label}`} className="rounded-lg border border-kupan-flame/30 bg-kupan-flame/10 p-3 text-xs font-bold leading-5 text-white">
+                <p>{error.message}</p>
+                <button
+                  type="button"
+                  className="mt-2 rounded-md border border-white/15 bg-white/10 px-3 py-2 text-[0.68rem] font-black uppercase tracking-[0.12em] text-white disabled:opacity-50"
+                  disabled={Boolean(sectionLoading[error.key])}
+                  onClick={() => reloadSection(error.key)}
+                >
+                  {sectionLoading[error.key] ? 'Reintentando...' : 'Reintentar'}
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
+      <section className={`k-card p-4 ${['overview', 'students', 'memberships'].includes(activeSection) ? '' : 'hidden lg:block'}`}>
+        <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
+          <label className="block">
+            <span className="text-xs font-black uppercase tracking-[0.18em] text-kupan-flame">Buscar alumno</span>
+            <input
+              className="mt-2 w-full rounded-lg border border-white/10 bg-black/35 px-4 py-3 text-base font-bold text-white outline-none transition placeholder:text-white/55 focus:border-kupan-ember"
+              type="search"
+              value={studentQuery}
+              placeholder="Nombre, email o telefono..."
+              onChange={(event) => setStudentQuery(event.target.value)}
+            />
+          </label>
+          <p className="text-sm font-black uppercase text-white/60">{filteredProfiles.length} resultados</p>
+        </div>
+        <div className="mt-3 flex gap-2 overflow-x-auto k-scroll-x pb-1">
+          {studentFilters.map((filter) => (
+            <button
+              key={filter.id}
+              type="button"
+              className={`min-w-max rounded-lg px-3 py-2 text-xs font-black uppercase transition ${
+                studentFilter === filter.id ? 'bg-kupan-ember text-white shadow-glow' : 'border border-white/10 bg-white/10 text-white/60 hover:bg-white/15 hover:text-white'
+              }`}
+              onClick={() => setStudentFilter(filter.id)}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
       {activeSection === 'overview' ? (
         <AdminOverviewModule
           dashboardValues={dashboardValues}
@@ -1357,7 +1551,11 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
         />
       ) : null}
 
+      {activeSection === 'overview' ? <ManagementInsights data={adminData} errors={sectionErrors} loading={isLoading} /> : null}
+
       {activeSection === 'create-student' ? (
+        <>
+        <RegistrationDeliveryStatus />
         <AdminCreateStudentModule
           formRef={createStudentRef}
           draft={studentDraft}
@@ -1370,6 +1568,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
           getWhatsAppUrl={buildWhatsAppUrl}
           addDays={addDays}
         />
+        </>
       ) : null}
 
       {activeSection === 'students' ? (
@@ -1402,6 +1601,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
             edit: membershipEditRef,
             history: membershipHistoryRef,
             tokenMovements: tokenMovementsRef,
+            receipt: membershipReceiptRef,
           }}
           draft={membershipDraft}
           editDraft={membershipEditDraft}
@@ -1412,6 +1612,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
           isSavingActivation={isSavingMembership}
           isSavingEdit={isSavingMembershipEdit}
           isSimulatingPayment={isSimulatingPayment}
+          receipt={membershipReceipt}
           actions={{
             setDraft: setMembershipDraft,
             setEditDraft: setMembershipEditDraft,
@@ -1419,12 +1620,11 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
             saveEdit: saveMembershipEdit,
             closeEdit: () => setMembershipEditDraft(createEmptyMembershipEditDraft()),
             simulatePayment: simulateApprovedPayment,
-            renew: renewMembership,
+            requestAction: requestMembershipAction,
             adjustTokens: adjustMembershipTokens,
-            updateStatus: updateMembershipStatus,
-            extendSevenDays: extendMembershipSevenDays,
             startEdit: startEditMembership,
             prepareActivation: prepareMembershipActivation,
+            dismissReceipt: () => setMembershipReceipt(null),
           }}
           formatDate={formatDate}
           addDays={addDays}
@@ -1435,6 +1635,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 
       {activeSection === 'reservations' ? (
         <AdminReservationsModule
+          errorMessage={manualReservationError}
           formRef={manualReservationRef}
           draft={manualReservationDraft}
           scheduleItems={adminData.schedule}
@@ -1526,7 +1727,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
 	      </div>
       <AdminMobileModuleNav
         modules={adminNavigationModules}
-        activeModuleId={currentModuleId}
+        activeModuleId={activeModuleId}
         onNavigate={navigateAdmin}
       />
       <div className="fixed bottom-5 right-4 z-30 hidden gap-2 lg:grid">
@@ -1536,7 +1737,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
           onClick={() => navigateAdmin({ id: 'create-student', target: 'create-student-form' })}
           aria-label="Crear alumno rapido"
         >
-          NA
+          <AdminIcon code="NA" className="h-5 w-5" />
         </button>
         <button
           type="button"
@@ -1544,7 +1745,7 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
           onClick={() => navigateAdmin({ id: 'memberships', target: 'membership-activate' })}
           aria-label="Activar membresia rapido"
         >
-          ME
+          <AdminIcon code="ME" className="h-5 w-5" />
         </button>
       </div>
       <AdminPasswordModal
@@ -1552,6 +1753,12 @@ export function Admin({ currentUser, setActivePage, onContentChange }) {
         student={passwordStudent}
         onClose={() => setPasswordStudent(null)}
         onSuccess={() => showSuccess('Gestión de contraseña actualizada.')}
+      />
+      <AdminMembershipActionDialog
+        action={membershipAction}
+        isSaving={isConfirmingMembership}
+        onClose={() => setMembershipAction(null)}
+        onConfirm={confirmMembershipAction}
       />
     </div>
   )

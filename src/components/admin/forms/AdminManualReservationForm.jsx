@@ -1,6 +1,8 @@
 import { Field, SelectField, TextArea } from '../AdminUi.jsx'
+import { formatScheduleTime } from '../../../utils/classSchedule.js'
 
 export function AdminManualReservationForm({
+  errorMessage,
   formRef,
   draft,
   scheduleItems,
@@ -17,13 +19,15 @@ export function AdminManualReservationForm({
   const isDisabled = disabled || isSubmitting
 
   return (
-    <form ref={formRef} className="k-panel grid scroll-mt-28 gap-3 p-4 sm:grid-cols-2" onSubmit={onSubmit}>
+    <form ref={formRef} className="k-panel grid scroll-mt-28 gap-3 p-4 outline-none sm:grid-cols-2" onSubmit={onSubmit} tabIndex={-1}>
       <div className="sm:col-span-2">
         <p className="text-xs font-black uppercase tracking-[0.22em] text-kupan-flame">Agregar alumno a clase</p>
         <p className="mt-1 text-sm leading-6 text-white/60">
           Toma reserva por un alumno desde el box. Si tiene plan activo se descuenta token; si es Full no descuenta.
+          {' '}Puedes agregarlo a una clase de hoy aunque ya haya comenzado.
         </p>
       </div>
+      {errorMessage ? <p role="alert" className="rounded-lg border border-kupan-flame/40 bg-kupan-flame/10 p-3 text-sm font-bold text-white sm:col-span-2">{errorMessage}</p> : null}
       <Field
         label="Fecha"
         type="date"
@@ -39,7 +43,7 @@ export function AdminManualReservationForm({
         <option className="bg-kupan-black" value="">Seleccionar clase</option>
         {scheduleItems.filter((classItem) => classItem.active).map((classItem) => (
           <option key={classItem.id} className="bg-kupan-black" value={classItem.id}>
-            Dia {classItem.day_of_week} · {toTime(classItem.time)} · {classItem.class_name}
+            Dia {classItem.day_of_week} · {formatScheduleTime(classItem) || toTime(classItem.time)} · {classItem.class_name}
           </option>
         ))}
       </SelectField>

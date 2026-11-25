@@ -1,3 +1,5 @@
+import { gymConfig } from '../config/gymConfig.js'
+
 export function createEmptyPlanDraft() {
   return { id: '', name: '', price: '', classes_per_week: '', is_unlimited: false, active: true }
 }
@@ -36,11 +38,22 @@ export function createEmptyMembershipEditDraft() {
 }
 
 export function createEmptyWodDraft() {
-  return { date: new Date().toISOString().slice(0, 10), title: '', warmup: '', strength: '', workout: '', time_cap: '', notes: '' }
+  return { date: new Date().toISOString().slice(0, 10), training_details: { scaling: [], skill: '', cooldown: '', type: '' }, title: '', warmup: '', strength: '', workout: '', time_cap: '', notes: '' }
 }
 
 export function createEmptyScheduleDraft() {
-  return { id: '', day_of_week: 1, time: '18:00', class_name: 'CrossFit', coach: 'Coach KUPAN', max_spots: 12, active: true }
+  return {
+    id: '',
+    day_of_week: 1,
+    time: '18:00',
+    end_time: '',
+    class_name: 'CrossFit',
+    coach: 'Coach KUPAN',
+    max_spots: gymConfig.operations.defaultClassCapacity,
+    is_open_access: false,
+    unlimited_capacity: false,
+    active: true,
+  }
 }
 
 export function createEmptyPostDraft() {

@@ -1,18 +1,12 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase.js'
 import { getHumanErrorMessage, logAppError } from './appState.js'
+import { gymConfig } from '../config/gymConfig.js'
 
-function getRankingError(message = 'No pudimos cargar el ranking KUPAN.') {
+function getRankingError(message = `No pudimos cargar el ranking ${gymConfig.identity.name}.`) {
   return { ok: false, message }
 }
 
-export function formatRankingDate(date) {
-  if (!date) return 'Sin fecha'
-  return new Intl.DateTimeFormat('es-CL', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date(`${date}T00:00:00`))
-}
+export { formatCalendarDate as formatRankingDate } from './displayFormats.js'
 
 export async function loadPrRanking({ movement = '', level = '' } = {}) {
   if (!isSupabaseConfigured || !supabase) {

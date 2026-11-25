@@ -43,6 +43,23 @@ for (const hookFile of hookFiles) {
   }
 }
 
+const membershipsHookSource = readFileSync(join(hooksRoot, 'useAdminMemberships.js'), 'utf8')
+assert.match(
+  membershipsHookSource,
+  /renewMembership\(membership, startDate\)[\s\S]*start_date_input: startDate/,
+  'La renovación debe enviar una fecha explícita para que el comprobante coincida con el ciclo guardado',
+)
+assert.match(
+  membershipsHookSource,
+  /simulateApprovedPayment[\s\S]*rpc\('admin_activate_membership'/,
+  'La simulación de pago debe activar la membresía con el RPC administrativo disponible en FITTEST',
+)
+assert.equal(
+  /simulateApprovedPayment[\s\S]*functions\.invoke\('payment-webhook'/.test(membershipsHookSource),
+  false,
+  'La simulación no debe depender de una Edge Function externa para activar el plan',
+)
+
 const reservationsSource = readFileSync(join(hooksRoot, '..', '..', 'pages', 'Reservations.jsx'), 'utf8')
 assert.match(
   reservationsSource,
@@ -72,16 +89,22 @@ assert.deepEqual(buildPlanPayload({
 assert.deepEqual(buildSchedulePayload({
   day_of_week: '3',
   time: '19:00',
+  end_time: '20:00',
   class_name: 'CrossFit',
   coach: 'Coach KUPAN',
   max_spots: '12',
+  is_open_access: true,
+  unlimited_capacity: true,
   active: false,
 }), {
   day_of_week: 3,
   time: '19:00',
+  end_time: '20:00',
   class_name: 'CrossFit',
   coach: 'Coach KUPAN',
-  max_spots: 12,
+  max_spots: 10,
+  is_open_access: true,
+  unlimited_capacity: false,
   active: false,
 })
 
