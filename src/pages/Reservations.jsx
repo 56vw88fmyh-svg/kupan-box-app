@@ -10,7 +10,7 @@ import {
 } from '../utils/supabaseReservations.js'
 import { getChileDateKey, getChileDateTime } from '../utils/chileDateTime.js'
 import { formatCoachName } from '../utils/coachName.js'
-import { getCancellationPolicy } from '../utils/reservationPolicy.js'
+import { getCancellationPolicy, getMembershipReservationAccess } from '../utils/reservationPolicy.js'
 
 const CHILE_TIME_ZONE = 'America/Santiago'
 const dayNames = ['', 'Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado', 'Domingo']
@@ -115,7 +115,7 @@ function PlanStatusCard({ currentUser, hasActiveMembership, membership, remainin
   const isUnlimitedPlan = Boolean(membership?.is_unlimited)
   const planName = membership?.plan?.name ?? membership?.plan_name ?? 'Plan KUPAN'
   const expiresAt = membership?.end_date ?? membership?.expires_at
-  const hasTokens = isUnlimitedPlan || remainingTokens === null || Number(remainingTokens) > 0
+  const { hasTokens } = getMembershipReservationAccess({ membership, remainingTokens })
 
   return (
     <Card variant="standard" className="p-4">
@@ -192,14 +192,14 @@ function WeekSelector({ weekDays, selectedDateKey, onSelect }) {
   )
 }
 
-function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMembership, remainingTokens, onReserve, onCancel, onJoinWaitlist, onLeaveWaitlist, processingKey }) {
+function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMembership, membership, remainingTokens, onReserve, onCancel, onJoinWaitlist, onLeaveWaitlist, processingKey }) {
   const status = getClassViewState(item)
   const spots = getSpots(item)
   const duration = getDurationLabel(item)
   const classKey = getClassKey(item)
   const isProcessing = processingKey === classKey
-  const hasTokens = remainingTokens === null || Number(remainingTokens) > 0
-  const canReserve = status.action === 'reserve' && currentUser && hasActiveMembership && hasTokens
+  const { hasTokens, canReserve: membershipAllowsReservation } = getMembershipReservationAccess({ membership, remainingTokens, reservationDate: item.reservationDate })
+  const canReserve = status.action === 'reserve' && currentUser && hasActiveMembership && membershipAllowsReservation
   const progress = spots.capacity > 0 ? Math.min((spots.occupied / spots.capacity) * 100, 100) : 0
 
   return (
@@ -244,7 +244,7 @@ function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMem
             disabled={isProcessing || (Boolean(currentUser) && !canReserve)}
             onClick={() => onReserve(item)}
           >
-            {!currentUser ? 'Iniciar sesión' : !hasActiveMembership ? 'Plan requerido' : !hasTokens ? 'Sin tokens' : 'Reservar'}
+            {!currentUser ? 'Iniciar sesión' : !hasActiveMembership ? 'Plan requerido' : !hasTokens ? 'Sin tokens' : !membershipAllowsReservation ? 'Plan no vigente para esta fecha' : 'Reservar'}
           </Button>
         ) : null}
         {status.action === 'cancel' ? (
@@ -261,7 +261,7 @@ function ClassCard({ item, reservation, waitlistEntry, currentUser, hasActiveMem
           </div>
         ) : null}
         {status.key === 'full' && !waitlistEntry ? (
-          <Button type="button" variant="secondary" size="lg" fullWidth disabled={isProcessing || (Boolean(currentUser) && (!hasActiveMembership || !hasTokens))} onClick={() => onJoinWaitlist(item)}>
+          <Button type="button" variant="secondary" size="lg" fullWidth disabled={isProcessing || (Boolean(currentUser) && (!hasActiveMembership || !membershipAllowsReservation))} onClick={() => onJoinWaitlist(item)}>
             {!currentUser ? 'Iniciar sesión' : 'Entrar a lista de espera'}
           </Button>
         ) : null}
@@ -531,6 +531,7 @@ export function Reservations({ pendingReservation, currentUser, onClearPendingRe
               waitlistEntry={waitlistByClassKey.get(getClassKey(item))}
               currentUser={currentUser}
               hasActiveMembership={hasActiveMembership}
+              membership={membership}
               remainingTokens={remainingTokens}
               onReserve={handleReserve}
               onCancel={requestCancel}

@@ -1,3 +1,4 @@
+import { getMembershipReservationAccess } from './reservationPolicy.js'
 import { isSupabaseConfigured, supabase } from '../lib/supabase.js'
 import { getHumanErrorMessage, logAppError } from './appState.js'
 import { getChileDateKey } from './chileDateTime.js'
@@ -88,7 +89,6 @@ export async function loadReservationData(profileId) {
 
   const userReservations = (reservationsResult.data ?? []).map(mapReservationRow)
   const membership = Array.isArray(membershipResult.data) ? membershipResult.data[0] : membershipResult.data
-  const hasActiveMembership = Boolean(membership?.status === 'active' && membership?.payment_status === 'paid')
   const { data: remainingTokens, error: remainingTokensError } = membership?.id
     ? await supabase.rpc('membership_remaining_tokens', { target_membership_id: membership.id })
     : { data: null }
@@ -148,7 +148,7 @@ export async function loadReservationData(profileId) {
     classes,
     reservations: userReservations,
     membership,
-    hasActiveMembership,
+    hasActiveMembership: getMembershipReservationAccess({ membership, remainingTokens }).hasActiveMembership,
     remainingTokens,
     waitlist: waitlistResult.error ? [] : (waitlistResult.data ?? []),
   }
@@ -214,7 +214,6 @@ export async function adminReserveForStudent({
   profileId,
   classScheduleId,
   reservationDate,
-  allowWithoutMembership = false,
   note = '',
 }) {
   if (!isSupabaseConfigured || !supabase) {
@@ -229,7 +228,7 @@ export async function adminReserveForStudent({
     target_profile_id: profileId,
     target_class_schedule_id: classScheduleId,
     target_reservation_date: reservationDate,
-    allow_without_membership: allowWithoutMembership,
+    allow_without_membership: false,
     admin_note: note || null,
   })
 

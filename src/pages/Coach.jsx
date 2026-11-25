@@ -1,3 +1,4 @@
+import { getMembershipReservationAccess } from '../utils/reservationPolicy.js'
 import { useEffect, useState } from 'react'
 import { MotionCard } from '../components/Motion.jsx'
 import { SectionTitle } from '../components/SectionTitle.jsx'
@@ -106,7 +107,7 @@ export function Coach({ currentUser, setActivePage }) {
   const [busyId, setBusyId] = useState('')
   const [isManualOpen, setIsManualOpen] = useState(false)
   const [manualOptions, setManualOptions] = useState({ profiles: [], memberships: [] })
-  const [manualDraft, setManualDraft] = useState({ profileId: '', query: '', note: '', allowWithoutMembership: false })
+  const [manualDraft, setManualDraft] = useState({ profileId: '', query: '', note: '' })
   const [isManualSaving, setIsManualSaving] = useState(false)
   const [noteTarget, setNoteTarget] = useState(null)
   const [noteDraft, setNoteDraft] = useState({ noteType: 'scaling', content: '' })
@@ -239,7 +240,6 @@ export function Coach({ currentUser, setActivePage }) {
       profileId: manualDraft.profileId,
       classScheduleId: selectedClass.id,
       reservationDate: dashboard.today,
-      allowWithoutMembership: currentUser?.role === 'admin' && manualDraft.allowWithoutMembership,
       note: manualDraft.note,
     })
     setIsManualSaving(false)
@@ -247,7 +247,7 @@ export function Coach({ currentUser, setActivePage }) {
     setMessage(result.message)
 
     if (result.ok) {
-      setManualDraft({ profileId: '', query: '', note: '', allowWithoutMembership: false })
+      setManualDraft({ profileId: '', query: '', note: '' })
       refreshCoach()
     }
   }
@@ -279,6 +279,8 @@ export function Coach({ currentUser, setActivePage }) {
   const selectedManualProfile = manualOptions.profiles.find((profile) => profile.id === manualDraft.profileId)
   const selectedManualMembership = manualOptions.memberships.find((membership) => membership.profile_id === manualDraft.profileId && membership.status === 'active')
   const selectedManualTokens = selectedManualMembership ? getMembershipTokens(selectedManualMembership) : null
+  const manualAccess = getMembershipReservationAccess({ membership: selectedManualMembership,
+    remainingTokens: selectedManualTokens?.remaining, reservationDate: dashboard.today })
 
   return (
     <div className="space-y-6">
@@ -384,18 +386,8 @@ export function Coach({ currentUser, setActivePage }) {
                   onChange={(event) => setManualDraft((current) => ({ ...current, note: event.target.value }))}
                 />
               </label>
-              {currentUser?.role === 'admin' ? (
-                <label className="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/35 px-3 py-2">
-                  <span className="text-xs font-black uppercase text-white/60">Permitir sin plan activo</span>
-                  <input
-                    className="h-5 w-5 accent-kupan-ember"
-                    type="checkbox"
-                    checked={manualDraft.allowWithoutMembership}
-                    onChange={(event) => setManualDraft((current) => ({ ...current, allowWithoutMembership: event.target.checked }))}
-                  />
-                </label>
-              ) : null}
-              <button type="submit" className="k-button w-full" disabled={isManualSaving}>
+              {!manualAccess.canReserve ? <p role="status" className="text-sm text-white/65">Necesita un plan vigente y tokens disponibles para reservar.</p> : null}
+              <button type="submit" className="k-button w-full" disabled={isManualSaving || !manualAccess.canReserve}>
                 {isManualSaving ? 'Agregando...' : 'Confirmar alumno'}
               </button>
             </form>

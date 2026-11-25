@@ -1,4 +1,4 @@
-import { formatChileTime, getChileDateTime } from './chileDateTime.js'
+import { formatChileTime, getChileDateTime, getChileDateKey } from './chileDateTime.js'
 
 export const CANCELLATION_REFUND_MINUTES = 45
 export const RESERVATION_CLOSES_MINUTES = 15
@@ -43,4 +43,16 @@ export function getReservationTiming({ reservationDate, time, now = new Date(), 
   if (!startsAt) return { valid: false, canReserve: false }
   const closesAt = new Date(startsAt.getTime() - closesMinutes * 60_000)
   return { valid: true, startsAt, closesAt, canReserve: now.getTime() <= closesAt.getTime() }
+}
+
+export function getMembershipReservationAccess({ membership, remainingTokens, reservationDate, now = new Date() }) {
+  const today = getChileDateKey(now)
+  const endDate = [membership?.end_date, membership?.expires_at].filter(Boolean).sort()[0]
+  const targetDate = reservationDate || today
+  const hasActiveMembership = Boolean(membership?.status === 'active' && membership?.payment_status === 'paid'
+    && membership?.start_date && endDate && membership.start_date <= today && endDate >= today
+    && membership.start_date <= targetDate && endDate >= targetDate)
+  const hasTokens = membership?.is_unlimited === true || membership?.plan?.is_unlimited === true
+    || (remainingTokens !== null && remainingTokens !== undefined && Number.isFinite(Number(remainingTokens)) && Number(remainingTokens) > 0)
+  return { hasActiveMembership, hasTokens, canReserve: hasActiveMembership && hasTokens }
 }

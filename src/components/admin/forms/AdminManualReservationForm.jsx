@@ -1,4 +1,4 @@
-import { Field, SelectField, TextArea, ToggleField } from '../AdminUi.jsx'
+import { Field, SelectField, TextArea } from '../AdminUi.jsx'
 
 export function AdminManualReservationForm({
   formRef,
@@ -78,11 +78,6 @@ export function AdminManualReservationForm({
           onChange={(value) => onDraftChange((current) => ({ ...current, note: value }))}
         />
       </div>
-      <ToggleField
-        label="Permitir sin plan activo"
-        checked={draft.allow_without_membership}
-        onChange={(value) => onDraftChange((current) => ({ ...current, allow_without_membership: value }))}
-      />
       <div className="rounded-lg border border-white/10 bg-black/25 p-3 text-xs font-bold leading-5 text-white/55">
         El sobrecupo está desactivado. Si la clase está completa, la reserva será bloqueada.
       </div>

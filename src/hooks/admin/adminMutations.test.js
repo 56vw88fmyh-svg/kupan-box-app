@@ -201,6 +201,6 @@ assert.deepEqual(buildManualReservationInput({
   profileId: 'profile-1',
   classScheduleId: 'class-1',
   reservationDate: '2026-06-30',
-  allowWithoutMembership: true,
+  allowWithoutMembership: false,
   note: 'Drop in',
 })

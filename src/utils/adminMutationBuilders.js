@@ -109,7 +109,7 @@ export function buildManualReservationInput(manualReservationDraft) {
     profileId: manualReservationDraft.profile_id,
     classScheduleId: manualReservationDraft.class_schedule_id,
     reservationDate: manualReservationDraft.reservation_date,
-    allowWithoutMembership: manualReservationDraft.allow_without_membership,
+    allowWithoutMembership: false,
     note: manualReservationDraft.note,
   }
 }
