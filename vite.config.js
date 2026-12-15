@@ -2,11 +2,13 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import process from 'node:process'
 import { fileURLToPath, URL } from 'node:url'
+import { prepareLiftPose } from './scripts/prepare-lift-pose.mjs'
 import { getGymConfig, resolveGymId } from './src/config/gyms.js'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(async ({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_')
   const gymConfig = getGymConfig(resolveGymId({ explicitId: process.env.VITE_GYM_ID || env.VITE_GYM_ID }))
+  if (gymConfig.id === 'kupan') await prepareLiftPose(fileURLToPath(new URL('./public/pose/', import.meta.url)))
   const title = `${gymConfig.identity.name} · ${gymConfig.identity.descriptor}`
   const description = `${gymConfig.identity.name}: app para reservas, planes y comunidad del centro de entrenamiento.`
 
@@ -41,6 +43,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined
+            if (id.includes('@mediapipe/tasks-vision')) return 'vendor-pose'
             if (id.includes('@supabase')) return 'vendor-supabase'
             if (id.includes('framer-motion')) return 'vendor-motion'
             if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) return 'vendor-react'

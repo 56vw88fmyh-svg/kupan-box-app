@@ -1,3 +1,5 @@
+import { decodeLiftPose, poseWindow } from './liftPose.js'
+
 export const liftMovements = {
   snatch: 'Snatch',
   'power-snatch': 'Power Snatch',
@@ -15,8 +17,9 @@ export const maxLiftPoints = 300
 export const videoMimeTypes = ['video/mp4', 'video/quicktime', 'video/webm']
 
 export function videoMime(file) {
-  if (videoMimeTypes.includes(file.type)) return file.type
-  const extension = file.name.toLowerCase().split('.').at(-1)
+  const type = file.type?.toLowerCase().split(';')[0]
+  if (videoMimeTypes.includes(type)) return type
+  const extension = file.name?.toLowerCase().split('.').at(-1)
   return { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }[extension]
 }
 
@@ -49,8 +52,14 @@ export function liftMetrics(analysis) {
   }
 }
 
+export function liftPlaybackWindow(analysis) {
+  const points = analysis.points ?? []
+  if (points.length >= 3) return { start: points[0].t, end: points.at(-1).t }
+  return poseWindow(decodeLiftPose(analysis.pose)) ?? { start: 0, end: analysis.duration }
+}
+
 export const liftMetricLabels = {
-  duration: ['Duración marcada', 's'],
+  duration: ['Duración del tramo', 's'],
   rise: ['Ascenso máximo', 'cm'],
   horizontal: ['Recorrido horizontal', 'cm'],
 }
@@ -62,7 +71,11 @@ export function sameLiftSeries(a, b) {
 export function liftProgress(attempts, series, metric) {
   return attempts
     .filter((attempt) => attempt.state === 'ready' && sameLiftSeries(attempt, series))
-    .map((attempt) => ({ attempt, value: liftMetrics(attempt.analysis)?.[metric] }))
+    .map((attempt) => {
+      const barMetrics = liftMetrics(attempt.analysis)
+      const tracked = !barMetrics && metric === 'duration' ? poseWindow(decodeLiftPose(attempt.analysis.pose)) : null
+      return { attempt, value: tracked ? tracked.end - tracked.start : barMetrics?.[metric] }
+    })
     .filter(({ value }) => Number.isFinite(value))
     .sort((a, b) => a.attempt.created_at.localeCompare(b.attempt.created_at))
 }

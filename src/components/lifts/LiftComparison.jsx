@@ -1,6 +1,6 @@
 import { useClipUrl } from '../../hooks/useClipUrl.js'
 import { useEffect, useRef, useState } from 'react'
-import { formatLiftNumber, liftMovements } from '../../utils/liftAnalysis.js'
+import { formatLiftNumber, liftMovements, liftPlaybackWindow } from '../../utils/liftAnalysis.js'
 import { LiftMetrics, LiftVideo } from './LiftVideo.jsx'
 
 export function LiftComparison({ attempts, clips }) {
@@ -14,10 +14,12 @@ export function LiftComparison({ attempts, clips }) {
   const [playing, setPlaying] = useState(false)
   const [rate, setRate] = useState(0.5)
   const [error, setError] = useState('')
-  const leftStart = left.analysis.points[0].t
-  const rightStart = right.analysis.points[0].t
-  const leftDuration = left.analysis.points.at(-1).t - leftStart
-  const rightDuration = right.analysis.points.at(-1).t - rightStart
+  const leftWindow = liftPlaybackWindow(left.analysis)
+  const rightWindow = liftPlaybackWindow(right.analysis)
+  const leftStart = leftWindow.start
+  const rightStart = rightWindow.start
+  const leftDuration = leftWindow.end - leftStart
+  const rightDuration = rightWindow.end - rightStart
   const end = Math.max(leftDuration, rightDuration)
   const canPlay = Boolean(ready.left && ready.right && !error)
 
@@ -80,7 +82,7 @@ export function LiftComparison({ attempts, clips }) {
   return (
     <section className="k-card space-y-4 p-4 sm:p-6">
       <h2 className="text-xl font-black text-white">Comparar intentos</h2>
-      <p className="text-sm text-white/75">Los videos se alinean con el primer punto marcado. Cada intento se detiene en su último punto.</p>
+      <p className="text-sm text-white/75">Los videos se alinean con la primera marca de barra o el primer momento con seguimiento corporal. Cada uno se detiene al terminar ese tramo.</p>
       <div className="grid grid-cols-2 gap-2 sm:gap-4">
         {[[left,leftUrl,leftRef,'left',leftStart],[right,rightUrl,rightRef,'right',rightStart]].map(([attempt, url, ref, key, start], index) => (
           <div className="min-w-0 space-y-2" key={key}>
@@ -93,7 +95,7 @@ export function LiftComparison({ attempts, clips }) {
                 }}
                 onError={() => setError('No se pudo reproducir uno de los videos en este navegador.')} />
             ) : <p role="status" className="text-sm text-white/75">Cargando video…</p>}
-            <LiftMetrics analysis={attempt.analysis} />
+            {attempt.analysis.points?.length ? <LiftMetrics analysis={attempt.analysis} /> : null}
           </div>
         ))}
       </div>

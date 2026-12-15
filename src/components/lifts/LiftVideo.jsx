@@ -1,12 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { decodeLiftPose, poseAtTime, poseConnections, poseLandmarkIds } from '../../utils/liftPose.js'
+import { liftVideoDuration } from '../../services/liftVideoMedia.js'
 import { formatLiftNumber, liftMetrics, liftMetricLabels } from '../../utils/liftAnalysis.js'
 
 const speeds = [0.25, 0.5, 1]
 
-export function LiftVideo({ src, videoRef, analysis, onMetadata, onError, onMark, markerMode, disabled = false }) {
+export function LiftVideo({ src, videoRef, analysis, onMetadata, onError, onMark, markerMode, durationFallback, disabled = false }) {
   const canvasRef = useRef(null)
   const [metadata, setMetadata] = useState(null)
   const [cursor, setCursor] = useState(null)
+  const [showPose, setShowPose] = useState(true)
+  const poseFrames = useMemo(() => decodeLiftPose(analysis.pose), [analysis.pose])
+  const barPoints = analysis.points
+  const calibrationPoints = analysis.calibration?.points
   const size = metadata ?? analysis
   const width = size?.width || 16
   const height = size?.height || 9
@@ -14,39 +20,89 @@ export function LiftVideo({ src, videoRef, analysis, onMetadata, onError, onMark
   useEffect(() => {
     const canvas = canvasRef.current
     const context = canvas.getContext('2d')
-    context.clearRect(0, 0, canvas.width, canvas.height)
-    const draw = (points, color) => {
-      if (!points.length) return
+    if (!context) return undefined
+    const video = videoRef.current
+    let frameHandle
+    const line = (from, to) => {
+      context.moveTo(from.x * canvas.width, from.y * canvas.height)
+      context.lineTo(to.x * canvas.width, to.y * canvas.height)
+    }
+    const dots = (points, radius) => {
+      for (const { x, y } of points) {
+        context.beginPath()
+        context.arc(x * canvas.width, y * canvas.height, radius, 0, Math.PI * 2)
+        context.fill()
+      }
+    }
+    const drawPath = (points, color) => {
+      if (!points?.length) return
       context.strokeStyle = color
       context.fillStyle = color
       context.lineWidth = 2.5
       context.beginPath()
-      points.forEach(({ x, y }, index) => {
-        const move = index === 0 ? 'moveTo' : 'lineTo'
-        context[move](x * canvas.width, y * canvas.height)
-      })
+      for (let i = 1; i < points.length; i++) line(points[i - 1], points[i])
       context.stroke()
-      for (const { x, y } of points) {
+      dots(points, 3.5)
+    }
+
+    const paint = (time = video?.currentTime ?? 0) => {
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      drawPath(barPoints, '#bef264')
+      drawPath(calibrationPoints, '#fbbf24')
+      const pose = showPose ? poseAtTime(poseFrames, time) : null
+      if (pose) {
+        context.lineWidth = 3
+        context.lineCap = 'round'
+        const colors = { center: '#ffffff', left: '#67e8f9', right: '#f9a8d4' }
+        for (const [side, connections] of Object.entries(poseConnections)) {
+          context.strokeStyle = colors[side]
+          context.beginPath()
+          for (const [a, b] of connections) {
+            if (pose[a] && pose[b]) line(pose[a], pose[b])
+          }
+          context.stroke()
+        }
+        context.fillStyle = '#ffffff'
+        dots(poseLandmarkIds.flatMap((id) => pose[id] ? [pose[id]] : []), 3)
+      }
+      if (cursor && markerMode) {
+        const x = cursor.x * canvas.width
+        const y = cursor.y * canvas.height
+        context.strokeStyle = '#fff'
+        context.lineWidth = 2
         context.beginPath()
-        context.arc(x * canvas.width, y * canvas.height, 3.5, 0, Math.PI * 2)
-        context.fill()
+        context.moveTo(x - 8, y)
+        context.lineTo(x + 8, y)
+        context.moveTo(x, y - 8)
+        context.lineTo(x, y + 8)
+        context.stroke()
       }
     }
-    draw(analysis.points ?? [], '#bef264')
-    draw(analysis.calibration?.points ?? [], '#fbbf24')
-    if (cursor && markerMode) {
-      const x = cursor.x * canvas.width
-      const y = cursor.y * canvas.height
-      context.strokeStyle = '#fff'
-      context.lineWidth = 2
-      context.beginPath()
-      context.moveTo(x - 8, y)
-      context.lineTo(x + 8, y)
-      context.moveTo(x, y - 8)
-      context.lineTo(x, y + 8)
-      context.stroke()
+
+    paint()
+    if (!showPose || !poseFrames || !video) return undefined
+    const hasVideoCallback = typeof video.requestVideoFrameCallback === 'function'
+    const onSeek = () => paint()
+    const schedule = () => {
+      if (hasVideoCallback) frameHandle = video.requestVideoFrameCallback((_, frame) => { paint(frame.mediaTime); schedule() })
+      else if (!video.paused) frameHandle = window.requestAnimationFrame(() => { paint(); schedule() })
     }
-  }, [analysis, cursor, markerMode, width, height])
+    const start = () => {
+      if (frameHandle == null || !hasVideoCallback) schedule()
+    }
+    const events = ['seeked', 'loadeddata', 'timeupdate', 'pause']
+    events.forEach((event) => video.addEventListener(event, onSeek))
+    video.addEventListener('play', start)
+    start()
+    return () => {
+      if (frameHandle != null) {
+        if (hasVideoCallback) video.cancelVideoFrameCallback(frameHandle)
+        else window.cancelAnimationFrame(frameHandle)
+      }
+      events.forEach((event) => video.removeEventListener(event, onSeek))
+      video.removeEventListener('play', start)
+    }
+  }, [barPoints, calibrationPoints, cursor, markerMode, width, height, videoRef, src, showPose, poseFrames])
 
   function mark(point) {
     const video = videoRef.current
@@ -56,6 +112,7 @@ export function LiftVideo({ src, videoRef, analysis, onMetadata, onError, onMark
   }
 
   return (
+    <div className="min-w-0 space-y-2">
     <div
       className="relative mx-auto overflow-hidden rounded-xl bg-black"
       style={{ width: `min(100%, ${(width / height) * 53}vh)`, aspectRatio: `${width} / ${height}` }}
@@ -69,8 +126,12 @@ export function LiftVideo({ src, videoRef, analysis, onMetadata, onError, onMark
         muted
         aria-label="Video del levantamiento"
         onError={onError}
+        onDurationChange={({ currentTarget: video }) => {
+          if (video.readyState < 1 || !Number.isFinite(video.duration) || video.duration <= 0) return
+          onMetadata?.({ width: video.videoWidth, height: video.videoHeight, duration: video.duration })
+        }}
         onLoadedMetadata={({ currentTarget: video }) => {
-          const info = { width: video.videoWidth, height: video.videoHeight, duration: video.duration }
+          const info = { width: video.videoWidth, height: video.videoHeight, duration: liftVideoDuration(video, durationFallback ?? analysis.duration) }
           setMetadata(info)
           onMetadata?.(info)
         }}
@@ -111,12 +172,20 @@ export function LiftVideo({ src, videoRef, analysis, onMetadata, onError, onMark
         />
       ) : null}
     </div>
+    {poseFrames ? (
+      <label className="flex min-h-9 items-center gap-2 text-sm text-white/80">
+        <input type="checkbox" checked={showPose} className="h-5 w-5 accent-lime-300" onChange={(event) => setShowPose(event.target.checked)} />
+        Mostrar esqueleto
+      </label>
+    ) : null}
+    </div>
   )
 }
 
 export function LiftPlayback({ videoRef, duration, disabled = false }) {
   const [playback, setPlayback] = useState({ playing: false, time: 0 })
   const [speed, setSpeed] = useState(1)
+  const [playError, setPlayError] = useState('')
   useEffect(() => {
     const video = videoRef.current
     if (!video) return undefined
@@ -141,7 +210,11 @@ export function LiftPlayback({ videoRef, duration, disabled = false }) {
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="k-button-secondary min-h-11" disabled={disabled || !duration}
-          onClick={() => playback.playing ? videoRef.current.pause() : videoRef.current.play().catch(() => {})}>
+          onClick={() => {
+            setPlayError('')
+            if (playback.playing) videoRef.current.pause()
+            else videoRef.current.play().catch(() => setPlayError('No se pudo reproducir el video. Inténtalo de nuevo o vuelve a abrirlo.'))
+          }}>
           {playback.playing ? 'Pausar' : 'Reproducir'}
         </button>
         <button type="button" className="k-button-secondary min-h-11" disabled={disabled || !duration}
@@ -159,6 +232,7 @@ export function LiftPlayback({ videoRef, duration, disabled = false }) {
           </select>
         </label>
       </div>
+      {playError ? <p role="alert" className="text-sm text-amber-200">{playError}</p> : null}
     </div>
   )
 }

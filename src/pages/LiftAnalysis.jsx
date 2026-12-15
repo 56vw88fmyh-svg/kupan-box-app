@@ -2,6 +2,7 @@ import { useClipUrl } from '../hooks/useClipUrl.js'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Tabs } from '../components/ui/Tabs.jsx'
+import { LiftPoseReport } from '../components/lifts/LiftPoseReport.jsx'
 import { LiftEditor } from '../components/lifts/LiftEditor.jsx'
 import { LiftComparison } from '../components/lifts/LiftComparison.jsx'
 import { LiftMetrics, LiftPlayback, LiftVideo } from '../components/lifts/LiftVideo.jsx'
@@ -12,6 +13,8 @@ import {
   deleteLiftAttempt, downloadLiftClip, finishLiftAttempt, liftError, listLiftAttempts,
   postLiftFeedback, saveLiftAttempt, setLiftSharing,
 } from '../services/liftAnalysisService.js'
+
+const savedAttemptNotice = 'Intento guardado en tu historial privado.'
 
 function attemptTitle(attempt) {
   return `${liftMovements[attempt.movement]} · ${formatLiftNumber(attempt.load_kg)} kg`
@@ -48,7 +51,7 @@ function AttemptDetail({ attempt, forReview, busy, onAction, close }) {
   const videoRef = useRef(null)
   const { clips, error } = useLiftClips([attempt])
   const src = useClipUrl(clips[0])
-  const [duration, setDuration] = useState(0)
+  const [duration, setDuration] = useState(attempt.analysis.duration)
   const [videoError, setVideoError] = useState('')
   const [feedback, setFeedback] = useState(attempt.coach_feedback ?? '')
   const [confirm, setConfirm] = useState('')
@@ -64,13 +67,14 @@ function AttemptDetail({ attempt, forReview, busy, onAction, close }) {
       </div>
       {src ? (
         <>
-          <LiftVideo src={src} videoRef={videoRef} analysis={attempt.analysis} onMetadata={(info) => setDuration(info.duration)}
+          <LiftVideo src={src} videoRef={videoRef} analysis={attempt.analysis} onMetadata={(info) => setDuration(info.duration || attempt.analysis.duration)}
             onError={() => setVideoError('Este navegador no pudo reproducir el video.')} />
           <LiftPlayback videoRef={videoRef} duration={duration} />
         </>
       ) : !error ? <p role="status" className="text-sm text-white/75">Cargando video…</p> : null}
       {error || videoError ? <p role="alert" className="text-sm text-amber-200">{error || videoError}</p> : null}
-      <LiftMetrics analysis={attempt.analysis} />
+      <LiftPoseReport analysis={attempt.analysis} videoRef={videoRef} />
+      {attempt.analysis.points?.length ? <LiftMetrics analysis={attempt.analysis} /> : null}
       {forReview ? (
         <form className="space-y-2" onSubmit={(event) => {
           event.preventDefault()
@@ -102,7 +106,7 @@ function AttemptDetail({ attempt, forReview, busy, onAction, close }) {
             <div className="space-y-2 rounded-lg border border-white/15 p-3">
               <p className="text-sm text-white">{confirm === 'share'
                 ? 'Los coaches y administradores de KUPAN podrán ver el video y comentar este intento.'
-                : 'Se eliminarán el video, la trayectoria y su comentario.'}</p>
+                : 'Se eliminarán el video, el análisis y su comentario.'}</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="k-button min-h-11" disabled={busy} onClick={async () => {
                   const deleting = confirm === 'delete'
@@ -188,6 +192,7 @@ export default function LiftAnalysis({ currentUser }) {
   const [refresh, setRefresh] = useState(0)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const noticeRef = useRef(null)
   const forReview = tab === 'review'
   const ready = attempts.filter((attempt) => attempt.state === 'ready')
   const reading = ready.find((attempt) => attempt.id === openId)
@@ -215,6 +220,10 @@ export default function LiftAnalysis({ currentUser }) {
     setNotice('')
     setError('')
   }
+
+  useEffect(() => {
+    if (notice === savedAttemptNotice && tab === 'history') noticeRef.current?.focus()
+  }, [notice, tab])
 
   async function act(operation, success) {
     setBusy(true)
@@ -248,7 +257,7 @@ export default function LiftAnalysis({ currentUser }) {
         ...(staff ? [{ id: 'review', label: 'Para revisar' }] : []),
       ]} value={tab} onChange={(next) => { if (!busy) changeTab(next) }} panelId="lift-analysis-panel" />
       <div id="lift-analysis-panel" role="tabpanel" aria-label="Análisis de levantamientos" className="space-y-4">
-        {error ? (
+        {error && tab !== 'new' ? (
           <div className="k-card p-4 text-sm text-amber-200" role="alert">
             {error}
             {tab !== 'new' ? <button type="button" className="ml-3 underline" onClick={() => {
@@ -256,9 +265,9 @@ export default function LiftAnalysis({ currentUser }) {
             }}>Actualizar historial</button> : null}
           </div>
         ) : null}
-        {notice ? <p role="status" className="k-card p-4 text-sm text-lime-200">{notice}</p> : null}
-        {tab === 'new' ? <LiftEditor busy={busy} onSave={async (attempt, file) => {
-          if (await act(() => saveLiftAttempt({ ...attempt, profile_id: currentUser.id }, file), 'Intento guardado.')) {
+        {notice ? <p ref={noticeRef} tabIndex={-1} role="status" className="k-card p-4 text-sm text-lime-200">{notice}</p> : null}
+        {tab === 'new' ? <LiftEditor busy={busy} saveError={error} onSave={async (attempt, file) => {
+          if (await act(() => saveLiftAttempt({ ...attempt, profile_id: currentUser.id }, file), savedAttemptNotice)) {
             setTab('history')
             setOpenId(attempt.id)
           }

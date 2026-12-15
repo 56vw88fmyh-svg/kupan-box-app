@@ -53,6 +53,7 @@
     "test:db": "node scripts/schema/reservationGuards.test.mjs"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.32",
     "@phosphor-icons/react": "^2.1.10",
     "@supabase/supabase-js": "^2.106.0",
     "framer-motion": "^12.39.0",

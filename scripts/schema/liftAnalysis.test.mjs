@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
-import { addLiftPoint, liftMetrics, liftProgress } from '../../src/utils/liftAnalysis.js'
+import { compactLandmarks, decodeLiftPose, encodeLiftPose, jointAngle, poseAtTime, poseReport, poseWindow } from '../../src/utils/liftPose.js'
+import { addLiftPoint, liftMetrics, liftPlaybackWindow, liftProgress } from '../../src/utils/liftAnalysis.js'
 
 const points = [
   { x: 0.5, y: 0.8, t: 0.5 },
@@ -117,5 +118,47 @@ for (let index = 0; index < 10; index++) {
 await assert.rejects(reserve, /LIFT_PERSONAL_LIMIT/)
 await db.exec('reset role')
 assert.deepEqual((await rows('storage.buckets')).map(({ public: isPublic, file_size_limit: limit }) => [isPublic, Number(limit)]), [[false, 6000000]])
+const poseMigration = readFileSync(new URL('../../supabase/migrations/20261215150000_automatic_lift_pose.sql', import.meta.url), 'utf8')
+await db.exec(poseMigration)
+await db.exec(poseMigration)
+
+const left = {
+  0: [0.55, 0.10], 7: [0.50, 0.10], 11: [0.50, 0.25], 13: [0.64, 0.25],
+  15: [0.64, 0.13], 19: [0.64, 0.10], 23: [0.50, 0.50], 25: [0.60, 0.64],
+  27: [0.53, 0.82], 29: [0.50, 0.83], 31: [0.58, 0.85],
+}
+const frame = (shift) => compactLandmarks(Object.assign([], Object.fromEntries(
+  Object.entries(left).map(([id, [x, y]]) => [id, { x: x + shift, y, visibility: 0.95 }]),
+)))
+const fullyTracked = [frame(0), frame(0.02), frame(0.04), frame(0.06)]
+const pose = encodeLiftPose(fullyTracked)
+const frames = decodeLiftPose(pose)
+assert.equal(pose.data.length, 56 * fullyTracked.length)
+assert.equal(frames[0][12], null)
+assert.ok(poseAtTime(frames, 0.05)[11].x > frames[0][11].x)
+assert.ok(poseAtTime(frames, 0.05)[11].x < frames[1][11].x)
+assert.deepEqual(poseWindow(frames), { start: 0, end: 0.3, coverage: 1 })
+assert.equal(poseWindow(decodeLiftPose(encodeLiftPose([frame(0), compactLandmarks(), compactLandmarks()]))), null)
+assert.equal(jointAngle({ x: 0.4, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.5, y: 0.4 }, 800, 400), 90)
+const report = poseReport(frames, 800, 400)
+assert.equal(report.preferredSide, 'left')
+for (const joint of ['ankle', 'knee', 'hip', 'trunk', 'shoulder', 'elbow', 'wrist', 'head']) {
+  assert.ok(report.sides.left.metrics[joint], joint)
+  assert.equal(report.sides.right.metrics[joint], null)
+}
+const autoAnalysis = { width: 800, height: 400, duration: 2, points: [], pose }
+assert.equal(liftPlaybackWindow(autoAnalysis).end, 0.3)
+assert.deepEqual(liftPlaybackWindow(notes), { start: 0.5, end: 2 })
+assert.equal(liftProgress([{ ...sample, analysis: autoAnalysis }], sample, 'duration')[0].value, 0.3)
+assert.equal(liftProgress([{ ...sample, analysis: autoAnalysis }], sample, 'rise').length, 0)
+
+await access(other)
+await assert.rejects(reserve(second, { ...autoAnalysis, pose: { ...pose, data: 'A'.repeat(pose.data.length - 1) } }), /LIFT_INVALID_ANALYSIS/)
+await assert.rejects(reserve(second, { ...autoAnalysis, pose: encodeLiftPose(Array(4).fill(compactLandmarks())) }), /LIFT_INVALID_ANALYSIS/)
+await assert.rejects(reserve(second, { ...autoAnalysis, duration: 0.1 }), /LIFT_INVALID_ANALYSIS/)
+await reserve(second, autoAnalysis)
+assert.deepEqual((await rows('lift_attempts'))[0].analysis.pose, pose)
+await reserve(attempt, notes)
+console.log('Automatic tracking: pose storage, landmark interpolation, joint reports and manual compatibility OK')
 await db.close()
 console.log('Lift measurement, privacy, explicit sharing, staff feedback, upload retries, quota and deletion: OK')

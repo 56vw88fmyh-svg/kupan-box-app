@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v20261214-lift-analysis'
+const CACHE_VERSION = 'v20261215-lift-pose'
 const HOST_CACHE_PREFIX = `wl-${self.location.hostname.replace(/[^a-z0-9-]/gi, '-')}`
 const STATIC_CACHE = `${HOST_CACHE_PREFIX}-static-${CACHE_VERSION}`
 const HTML_CACHE = `${HOST_CACHE_PREFIX}-html-${CACHE_VERSION}`
@@ -43,6 +43,7 @@ function isStaticAsset(request) {
     || request.destination === 'font'
     || request.destination === 'image'
     || url.pathname.startsWith('/assets/')
+    || url.pathname.startsWith('/pose/')
     || url.pathname.startsWith('/icons/')
     || url.pathname.startsWith('/brand/')
     || url.pathname.startsWith('/manifests/')
