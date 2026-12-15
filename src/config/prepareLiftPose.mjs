@@ -20,7 +20,7 @@ export async function prepareLiftPose(directory) {
   })
   if (local && digest(local) === expectedDigest) return
 
-  const response = await fetch(modelUrl, { signal: globalThis.AbortSignal.timeout(45000) })
+  const response = await globalThis.fetch(modelUrl, { signal: globalThis.AbortSignal.timeout(45000) })
   if (!response.ok) throw new Error(`No se pudo descargar el modelo de postura de KUPAN (HTTP ${response.status}).`)
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (digest(bytes) !== expectedDigest) throw new Error('El archivo del modelo de postura no coincide con la versión verificada.')
