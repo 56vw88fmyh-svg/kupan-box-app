@@ -571,6 +571,11 @@ export function Profile({ setActivePage, currentUser, onLogout, onUserUpdate }) 
         onRenew={() => setActivePage('plans')}
       />
 
+      {gymConfig.features.liftAnalysis && currentUser.status === 'active' ? (
+        <button type="button" className="k-button-secondary min-h-12 w-full sm:w-auto" onClick={() => setActivePage('lifts')}>
+          Mis levantamientos
+        </button>
+      ) : null}
       <StudentDashboard
         isLoading={isFetchingProfile}
         message={profileData?.reservationsIssue ?? ''}

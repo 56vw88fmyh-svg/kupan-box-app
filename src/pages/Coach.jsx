@@ -1,4 +1,5 @@
 import { getMembershipReservationAccess } from '../utils/reservationPolicy.js'
+import { gymConfig } from '../config/gymConfig.js'
 import { useEffect, useRef, useState } from 'react'
 import { MotionCard } from '../components/Motion.jsx'
 import { SectionTitle } from '../components/SectionTitle.jsx'
@@ -347,6 +348,11 @@ export function Coach({ currentUser, setActivePage }) {
           <button type="button" className="k-button w-full" onClick={() => setActivePage('wod')}>
             Ver WOD del día
           </button>
+          {gymConfig.features.liftAnalysis ? (
+            <button type="button" className="k-button-secondary w-full" onClick={() => setActivePage('lifts', { review: true })}>
+              Revisar levantamientos
+            </button>
+          ) : null}
           <button type="button" className="k-button-secondary w-full" onClick={() => refreshCoach()} disabled={isLoading}>
             {isLoading ? 'Actualizando...' : 'Actualizar'}
           </button>

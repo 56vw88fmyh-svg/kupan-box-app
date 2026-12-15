@@ -686,7 +686,22 @@ textarea {
 .k-app-main [role="tablist"] { scroll-padding-inline: 1rem; }
 .k-app-main [role="tabpanel"] { min-width: 0; }
 .k-app-main :is(input,select,textarea) { min-width: 0; }
+
+.k-lifts .k-input {
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  border: 1px solid rgb(255 255 255 / 25%);
+  border-radius: .65rem;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
 .k-app-main :is(p,h1,h2,h3) { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+.k-lifts input[type="checkbox"], .k-lifts input[type="range"] {
+  appearance: auto;
 }

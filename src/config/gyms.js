@@ -52,6 +52,7 @@ export const gymConfigs = Object.freeze({
     features: {
       reservations: true,
       wod: true,
+      liftAnalysis: true,
       community: true,
       studentManagement: true,
       coachManagement: true,
@@ -134,6 +135,7 @@ export const gymConfigs = Object.freeze({
     features: {
       reservations: true,
       wod: false,
+      liftAnalysis: false,
       community: true,
       studentManagement: false,
       coachManagement: true,

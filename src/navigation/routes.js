@@ -12,6 +12,7 @@ export const secondaryRoutes = [
   { id: 'plans', path: '/planes', label: 'Planes', title: 'Planes', eyebrow: 'Entrena a tu ritmo', parentId: 'profile', hidden: true },
   { id: 'trial', path: '/prueba', label: 'Primera clase', title: 'Primera clase', eyebrow: `Conoce ${gymConfig.identity.name}`, parentId: 'home', hidden: true },
   { id: 'prs', path: '/mis-pr', label: 'Mis PR', title: 'Mis PR', eyebrow: 'Marcas que se celebran', parentId: 'wod', hidden: true },
+  { id: 'lifts', path: '/mis-levantamientos', label: 'Mis levantamientos', title: 'Mis levantamientos', eyebrow: 'Análisis de técnica', parentId: 'wod', hidden: true, feature: 'liftAnalysis', roles: ['student', 'coach', 'admin'] },
   { id: 'wod-prs', path: '/wod/pr', label: 'PR', title: 'Mis PR', eyebrow: 'Marcas que se celebran', parentId: 'wod', hidden: true, aliasOf: 'prs' },
   { id: 'ranking', path: '/ranking', label: 'Ranking', title: `Ranking ${gymConfig.identity.name}`, eyebrow: 'Mejores marcas del box', parentId: 'community', hidden: true, feature: 'wod' },
   { id: 'community-ranking', path: '/comunidad/ranking', label: 'Ranking', title: `Ranking ${gymConfig.identity.name}`, eyebrow: 'Mejores marcas del box', parentId: 'community', hidden: true, aliasOf: 'ranking', feature: 'wod' },

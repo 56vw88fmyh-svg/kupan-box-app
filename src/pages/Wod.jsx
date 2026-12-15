@@ -1,3 +1,4 @@
+import { gymConfig } from '../config/gymConfig.js'
 import { TrainingProgress } from '../components/training/TrainingProgress.jsx'
 /* global URLSearchParams */
 import { Tabs } from '../components/ui/Tabs.jsx'
@@ -429,6 +430,11 @@ export function Wod(props) {
   const view = props.locationSearch === undefined ? localView : requestedView
   const [revision,setRevision] = useState(0)
   return <div className="space-y-5">
+    {gymConfig.features.liftAnalysis && props.currentUser?.status === 'active' ? (
+      <button type="button" className="k-button-secondary min-h-12 w-full sm:w-auto" onClick={() => props.setActivePage('lifts')}>
+        Mis levantamientos
+      </button>
+    ) : null}
     <Tabs label="Secciones de Entrenamiento" items={[{id:'today',label:'Hoy'},{id:'history',label:'Historial'},{id:'progress',label:'Progreso'}]} value={view} onChange={next=>{setView(next);props.setActivePage?.('wod',{view:next})}} panelId="training-panel" />
     <div id="training-panel" role="tabpanel" aria-label={view==='today'?'Entrenamiento de hoy':view==='history'?'Historial de entrenamiento':'Progreso de entrenamiento'} tabIndex={0}>
       <section hidden={view!=='today'}><TodayWod {...props} onResultSaved={()=>setRevision(n=>n+1)} /></section>

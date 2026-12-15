@@ -22,6 +22,7 @@ const Admin = lazy(() => import('./pages/Admin.jsx').then((module) => ({ default
 const Auth = lazy(() => import('./pages/Auth.jsx').then((module) => ({ default: module.Auth })))
 const Coach = lazy(() => import('./pages/Coach.jsx').then((module) => ({ default: module.Coach })))
 const Community = lazy(() => import('./pages/Community.jsx').then((module) => ({ default: module.Community })))
+const LiftAnalysis = lazy(() => import('./pages/LiftAnalysis.jsx'))
 const Home = lazy(() => import('./pages/Home.jsx').then((module) => ({ default: module.Home })))
 const PersonalRecords = lazy(() => import('./pages/PersonalRecords.jsx').then((module) => ({ default: module.PersonalRecords })))
 const PasswordUpdate = lazy(() => import('./pages/PasswordUpdate.jsx').then((module) => ({ default: module.PasswordUpdate })))
@@ -217,6 +218,11 @@ export default function App() {
                 <Route path="/prueba" element={<TrialClass setActivePage={goToPage} />} />
                 <Route path="/comunidad" element={gymConfig.features.community ? <Community key={currentUser?.id ?? 'guest'} appContent={appContent} currentUser={currentUser} setActivePage={goToPage} /> : <Navigate to="/" replace />} />
                 <Route path="/perfil" element={<Profile currentUser={currentUser} onLogout={logout} setActivePage={goToPage} onUserUpdate={setCurrentUser} />} />
+                <Route path="/mis-levantamientos" element={gymConfig.features.liftAnalysis ? (
+                  <ProtectedRoute authChecked={authChecked} currentUser={currentUser} routePath="/mis-levantamientos">
+                    <LiftAnalysis key={currentUser?.id} currentUser={currentUser} />
+                  </ProtectedRoute>
+                ) : <Navigate to="/" replace />} />
                 <Route path="/mis-pr" element={gymConfig.features.wod ? <PersonalRecords currentUser={currentUser} setActivePage={goToPage} /> : <Navigate to="/" replace />} />
                 <Route path="/wod/pr" element={gymConfig.features.wod ? <PersonalRecords currentUser={currentUser} setActivePage={goToPage} /> : <Navigate to="/" replace />} />
                 <Route path="/ranking" element={gymConfig.features.community && gymConfig.features.wod ? <Ranking /> : <Navigate to="/" replace />} />
