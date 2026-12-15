@@ -105,7 +105,7 @@ function AttemptDetail({ attempt, forReview, busy, onAction, close }) {
           {confirm ? (
             <div className="space-y-2 rounded-lg border border-white/15 p-3">
               <p className="text-sm text-white">{confirm === 'share'
-                ? 'Los coaches y administradores de KUPAN podrán ver el video y comentar este intento.'
+                ? 'Los coaches y administradores de KUPAN podrán ver el video, su análisis y comentar el intento.'
                 : 'Se eliminarán el video, el análisis y su comentario.'}</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="k-button min-h-11" disabled={busy} onClick={async () => {
@@ -260,9 +260,9 @@ export default function LiftAnalysis({ currentUser }) {
         {error && tab !== 'new' ? (
           <div className="k-card p-4 text-sm text-amber-200" role="alert">
             {error}
-            {tab !== 'new' ? <button type="button" className="ml-3 underline" onClick={() => {
+            <button type="button" className="ml-3 underline" onClick={() => {
               setError(''); setLoading(true); setRefresh((value) => value + 1)
-            }}>Actualizar historial</button> : null}
+            }}>Actualizar historial</button>
           </div>
         ) : null}
         {notice ? <p ref={noticeRef} tabIndex={-1} role="status" className="k-card p-4 text-sm text-lime-200">{notice}</p> : null}

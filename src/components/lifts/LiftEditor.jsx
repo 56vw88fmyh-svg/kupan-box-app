@@ -87,10 +87,10 @@ export function LiftEditor({ onSave, busy, saveError }) {
         const compressed = await compressLiftFile(next, controller.signal,
           (progress) => setMediaStatus(`Optimizando video · ${progress}%`))
         if (controller.signal.aborted) return
-        setInput({ ...compressed, optimized: true })
+        setInput({ ...compressed, optimized: true, recorded })
         setMediaStatus('Video optimizado. Abriendo la vista previa…')
       } else {
-        setInput({ file: next, duration })
+        setInput({ file: next, duration, recorded })
         setMediaStatus(recorded ? 'Grabación recibida. Abriendo la vista previa…' : 'Video recibido. Abriendo la vista previa…')
       }
     } catch (error) {
@@ -172,12 +172,13 @@ export function LiftEditor({ onSave, busy, saveError }) {
 
       {src ? (
         <>
-          <LiftVideo key={src} src={src} videoRef={videoRef} analysis={analysis} markerMode={mode} onMark={mark}
+          <LiftVideo key={`video-${src}`} src={src} videoRef={videoRef} analysis={analysis} markerMode={mode} onMark={mark}
             disabled={locked || !clip} durationFallback={input.duration}
             onMetadata={(info) => {
               if (info.width && info.height && info.duration >= 0.3 && info.duration <= maxLiftClipSeconds + 0.02) {
                 setClip((previous) => previous ?? { ...info, duration: Math.min(info.duration, maxLiftClipSeconds) })
-                setMediaStatus(input.optimized ? 'Video listo. Optimizado para el historial privado.' : 'Video listo para analizar.')
+                setMediaStatus(input.recorded ? 'Grabación lista para analizar.'
+                  : input.optimized ? 'Video listo. Optimizado para el historial privado.' : 'Video listo para analizar.')
               } else {
                 setClip(null)
                 setMediaStatus('')
@@ -189,7 +190,7 @@ export function LiftEditor({ onSave, busy, saveError }) {
               setMediaStatus('')
               setMediaError('Este navegador no pudo reproducir el clip. Prueba con un MP4 o graba desde la app.')
             }} />
-          <LiftPlayback key={src} videoRef={videoRef} duration={clip?.duration ?? 0} disabled={busy} />
+          <LiftPlayback key={`playback-${src}`} videoRef={videoRef} duration={clip?.duration ?? 0} disabled={busy} />
         </>
       ) : null}
 

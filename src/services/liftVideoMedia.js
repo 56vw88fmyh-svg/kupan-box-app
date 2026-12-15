@@ -114,7 +114,7 @@ export async function compressLiftFile(file, signal, onProgress) {
     stream = canvas.captureStream(24)
     const ended = waitForMedia(video, 'ended', { signal, timeout: 45000 })
     ended.catch(() => {})
-    await video.play()
+    await Promise.race([video.play(), ended])
     recording = createLiftMediaRecording(stream)
     const paint = () => {
       context.drawImage(video, 0, 0, canvas.width, canvas.height)
