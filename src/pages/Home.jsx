@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { LoadCalculatorButton } from '../components/LoadCalculator.jsx'
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, StaleDataState } from '../components/ui/index.js'
 import { formatChileDisplayDate, formatShortChileDate, loadCommunityFeed, loadTodaysWod } from '../utils/communityFeed.js'
 import { formatReservationDate, loadReservationData } from '../utils/supabaseReservations.js'
@@ -325,6 +326,7 @@ export function Home({ setActivePage, currentUser }) {
   return (
     <div className="space-y-6">
       <HomeHeader currentUser={currentUser} dateLabel={dateLabel} onProfile={() => setActivePage('profile')} />
+      <LoadCalculatorButton userId={currentUser?.id} className="w-full sm:w-auto" />
 
       {dashboard.isLoading ? <LoadingState label={`Preparando tu día ${gymConfig.identity.name}`} /> : null}
 

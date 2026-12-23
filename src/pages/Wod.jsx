@@ -1,5 +1,6 @@
 import { gymConfig } from '../config/gymConfig.js'
 import { TrainingProgress } from '../components/training/TrainingProgress.jsx'
+import { LoadCalculatorButton } from '../components/LoadCalculator.jsx'
 /* global URLSearchParams */
 import { Tabs } from '../components/ui/Tabs.jsx'
 import { TrainingSummary } from '../components/TrainingSummary.jsx'
@@ -156,7 +157,7 @@ function ResultFields({ draft, onChange }) {
   )
 }
 
-function TrainingSection({ description = '', duration = '', items, title }) {
+function TrainingSection({ description = '', duration = '', items, title, action }) {
   if (!description && (!items || items.length === 0)) return null
 
   return (
@@ -176,6 +177,7 @@ function TrainingSection({ description = '', duration = '', items, title }) {
           ))}
         </ul>
       ) : null}
+      {action}
     </Card>
   )
 }
@@ -383,7 +385,9 @@ function TodayWod({ appContent, currentUser, setActivePage, onResultSaved }) {
 
           <div id="wod-sections" role="tabpanel" aria-label={`Prescripción ${selectedLevel}`} tabIndex={0} className="mx-auto w-full max-w-4xl space-y-3">
             {sections.map((section) => (
-              <TrainingSection key={section.id} {...section} />
+              <TrainingSection key={section.id} {...section} action={section.id === 'strength' ? (
+                <LoadCalculatorButton userId={currentUser?.id} className="mt-4 w-full sm:w-auto" variant="secondary" />
+              ) : null} />
             ))}
           </div>
         </>
