@@ -211,7 +211,7 @@ export function LiftEditor({ onSave, busy, saveError }) {
             ) : null}
           </div>
 
-          <LiftPoseReport analysis={analysis} videoRef={videoRef} />
+          <LiftPoseReport analysis={analysis} movement={movement} videoRef={videoRef} />
           <details className="space-y-3 rounded-xl border border-white/15 p-3">
             <summary className="min-h-11 cursor-pointer py-2 font-bold text-white">Trayectoria de barra y calibración</summary>
             <div className="flex flex-wrap gap-2">

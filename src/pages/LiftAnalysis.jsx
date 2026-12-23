@@ -73,7 +73,7 @@ function AttemptDetail({ attempt, forReview, busy, onAction, close }) {
         </>
       ) : !error ? <p role="status" className="text-sm text-white/75">Cargando video…</p> : null}
       {error || videoError ? <p role="alert" className="text-sm text-amber-200">{error || videoError}</p> : null}
-      <LiftPoseReport analysis={attempt.analysis} videoRef={videoRef} />
+      <LiftPoseReport analysis={attempt.analysis} movement={attempt.movement} videoRef={videoRef} />
       {attempt.analysis.points?.length ? <LiftMetrics analysis={attempt.analysis} /> : null}
       {forReview ? (
         <form className="space-y-2" onSubmit={(event) => {

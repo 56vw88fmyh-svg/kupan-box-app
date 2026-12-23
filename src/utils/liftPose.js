@@ -107,7 +107,7 @@ export const poseMetricNames = {
   head: 'Inclinación cabeza–hombro',
 }
 
-function frameAngles(frame, side, width, height) {
+export function frameAngles(frame, side, width, height) {
   const [ear, shoulder, elbow, wrist, hand, hip, knee, ankle, foot] = trackedSide[side].map((id) => frame[id])
   const angle = (a, b, c) => jointAngle(a, b, c, width, height)
   return {

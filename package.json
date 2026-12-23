@@ -49,7 +49,7 @@
     "test:stage4": "node src/utils/trainingProgress.test.js && node src/services/trainingProgressService.test.js && node scripts/schema/trainingSessionMetrics.test.mjs && node scripts/schema/trainingAttendanceHistory.test.mjs",
     "test:registration-worker": "node supabase/functions/deliver-registration-emails/delivery.test.mjs && node supabase/functions/deliver-registration-emails/gmail.test.mjs && node supabase/functions/deliver-registration-emails/worker-auth.test.mjs && node supabase/functions/deliver-registration-emails/scheduler-auth.test.mjs",
     "test:e2e:staff": "playwright test --config playwright.staff.config.js",
-    "test:lifts": "node scripts/schema/liftAnalysis.test.mjs",
+    "test:lifts": "node src/utils/liftCoaching.test.js && node scripts/schema/liftAnalysis.test.mjs",
     "test:db": "node scripts/schema/reservationGuards.test.mjs"
   },
   "dependencies": {
