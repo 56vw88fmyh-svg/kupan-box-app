@@ -1,8 +1,10 @@
 import { captureFormSave } from '../utils/formProtection.js'
 import { formatRecordValue as formatValue } from '../utils/displayFormats.js'
 import { parseTimeToSeconds } from '../utils/workoutResults.js'
+import { formatWeight, weightInKg } from '../utils/weightUnits.js'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, LoadingState, useToast } from '../components/ui/index.js'
+import { LoadCalculatorButton } from '../components/LoadCalculator.jsx'
 import {
   createPersonalRecord,
   deletePersonalRecord,
@@ -32,7 +34,7 @@ const emptyForm = {
   resultType: 'kg',
   rounds: '',
   time: '',
-  unit: 'kg',
+  weightUnit: 'kg',
   value: '',
 }
 
@@ -114,7 +116,7 @@ function buildPayload(formData) {
   const unit = formData.resultType
   const value = parsePositiveNumber(formData.value)
   if (value === null || value <= 0) return { ok: false, message: 'Ingresa un valor mayor a cero.' }
-  return { ok: true, payload: { ...base, value, unit } }
+  return { ok: true, payload: { ...base, value: unit === 'kg' ? weightInKg(value, formData.weightUnit) : value, unit } }
 }
 
 function getDefaultResultType(unit) {
@@ -163,6 +165,9 @@ function MovementSelector({ customValue, movement, onChange }) {
 }
 
 function ResultFields({ formData, onChange }) {
+  const weight = formData.resultType === 'kg' ? parsePositiveNumber(formData.value) : null
+  const equivalent = weight > 0 ? formatWeight(weightInKg(weight, formData.weightUnit), formData.weightUnit === 'kg' ? 'lb' : 'kg') : ''
+
   return (
     <div className="space-y-4">
       <label className="block">
@@ -170,7 +175,7 @@ function ResultFields({ formData, onChange }) {
         <select
           className="mt-2 min-h-12 w-full rounded-xl border border-kupan-border bg-kupan-black/45 px-4 py-3 text-base font-bold text-kupan-bone outline-none transition focus:border-kupan-flame"
           value={formData.resultType}
-          onChange={(event) => onChange({ resultType: event.target.value, unit: event.target.value === 'rounds_reps' ? 'reps' : event.target.value })}
+          onChange={(event) => onChange({ resultType: event.target.value })}
         >
           <option className="bg-kupan-black" value="kg">Peso</option>
           <option className="bg-kupan-black" value="tiempo">Tiempo</option>
@@ -188,19 +193,40 @@ function ResultFields({ formData, onChange }) {
           <Input label="Repeticiones" type="number" min="0" value={formData.reps} onChange={(event) => onChange({ reps: event.target.value })} />
         </div>
       ) : null}
-      {!['tiempo', 'rounds_reps'].includes(formData.resultType) ? (
+      {formData.resultType === 'kg' ? (
+        <div>
+          <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-end gap-3">
+            <Input label="Peso" inputMode="decimal" value={formData.value} onChange={(event) => onChange({ value: event.target.value })} />
+            <label className="grid gap-2 text-xs font-black uppercase tracking-[0.16em] text-white/70">
+              Unidad
+              <select className="k-input min-h-12 w-full text-base" value={formData.weightUnit} onChange={(event) => onChange({ weightUnit: event.target.value })}>
+                <option value="kg">kg</option>
+                <option value="lb">lb</option>
+              </select>
+            </label>
+          </div>
+          {equivalent ? <p className="mt-2 text-sm text-text-secondary">Equivale a {equivalent}</p> : null}
+        </div>
+      ) : null}
+      {!['kg', 'tiempo', 'rounds_reps'].includes(formData.resultType) ? (
         <Input
-          label={formData.resultType === 'kg' ? 'Peso' : formData.resultType === 'metros' ? 'Distancia' : formData.resultType === 'calorias' ? 'Calorías' : 'Repeticiones'}
+          label={formData.resultType === 'metros' ? 'Distancia' : formData.resultType === 'calorias' ? 'Calorías' : 'Repeticiones'}
           type="number"
           min="0"
-          step={formData.resultType === 'kg' ? '0.5' : '1'}
+          step="1"
           value={formData.value}
-          helpText={formData.resultType === 'kg' ? 'Kilos' : recordUnits.includes(formData.resultType) ? formData.resultType : ''}
+          helpText={recordUnits.includes(formData.resultType) ? formData.resultType : ''}
           onChange={(event) => onChange({ value: event.target.value })}
         />
       ) : null}
     </div>
   )
+}
+
+function RecordWeight({ record }) {
+  if (record.unit !== 'kg' || record.rounds != null) return formatValue(record)
+  const weight = Number(record.value)
+  return <>{formatWeight(weight)} <span className="text-sm font-semibold text-text-secondary">· {formatWeight(weight, 'lb')}</span></>
 }
 
 function RecordCard({ group, onOpen }) {
@@ -211,7 +237,7 @@ function RecordCard({ group, onOpen }) {
           <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-text-muted">{group.category.label}</p>
             <h3 className="mt-1 break-words text-lg font-black text-text-primary">{group.movement}</h3>
-            <p className="mt-2 text-2xl font-black text-kupan-flame">{formatValue(group.best)}</p>
+            <p className="mt-2 text-2xl font-black text-kupan-flame"><RecordWeight record={group.best} /></p>
             <p className="mt-1 text-sm text-text-muted">{formatDate(group.best.record_date)}</p>
           </div>
           <Badge state={group.trend === 'up' ? 'success' : group.trend === 'new' ? 'available' : 'neutral'}>
@@ -356,7 +382,6 @@ export function PersonalRecords({ currentUser, setActivePage }) {
       movement: suggestedMovements.includes(record.movement) ? record.movement : '__custom__',
       customMovement: suggestedMovements.includes(record.movement) ? '' : record.movement,
       resultType: record.rounds !== null && record.rounds !== undefined ? 'rounds_reps' : getDefaultResultType(record.unit),
-      unit: record.unit,
       value: record.unit === 'tiempo' || record.rounds !== null && record.rounds !== undefined ? '' : String(record.value),
       time: record.unit === 'tiempo' ? formatValue({ ...record, unit: 'tiempo' }) : '',
       rounds: record.rounds ?? '',
@@ -408,6 +433,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
           <Badge state="neutral">Récords personales</Badge>
           <h2 className="mt-4 text-3xl font-black leading-tight text-text-primary sm:text-4xl">Tus marcas quedan guardadas.</h2>
           <p className="mt-3 text-base leading-7 text-text-secondary">Tus datos guardados son la fuente principal. Si la conexión falla, mantenemos visible la última información válida y puedes reintentar.</p>
+          <LoadCalculatorButton userId={currentUser.id} records={records} className="mt-4 w-full sm:w-auto" variant="secondary" />
         </div>
         <div className="grid grid-cols-3 border-b border-border-default">
           <div className="p-4">
@@ -486,7 +512,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
           <div className="space-y-4">
             <Card variant="selected" className="p-4">
               <p className="text-sm font-semibold text-text-secondary">{selectedHistory.legacyWorkout ? 'Último resultado histórico · nivel sin verificar' : 'Récord actual'}</p>
-              <p className="mt-1 text-3xl font-black text-kupan-flame">{formatValue(selectedHistory.best)}</p>
+              <p className="mt-1 text-3xl font-black text-kupan-flame"><RecordWeight record={selectedHistory.best} /></p>
               <p className="mt-1 text-sm text-text-muted">{formatDate(selectedHistory.best.record_date)}</p>
               {selectedHistory.best.notes ? <p className="mt-3 text-sm leading-6 text-text-secondary">{selectedHistory.best.notes}</p> : null}
             </Card>
@@ -495,7 +521,7 @@ export function PersonalRecords({ currentUser, setActivePage }) {
                 <Card key={record.id} variant="standard" className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-black text-text-primary">{formatValue(record)}</p>
+                      <p className="font-black text-text-primary"><RecordWeight record={record} /></p>
                       <p className="mt-1 text-sm text-text-muted">{formatDate(record.record_date)}</p>
                       {record.notes ? <p className="mt-2 text-sm leading-6 text-text-secondary">{record.notes}</p> : null}
                     </div>
