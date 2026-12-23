@@ -10,9 +10,14 @@ export function LiftPoseReport({ analysis, movement, videoRef }) {
   const report = useMemo(() => poseReport(frames, analysis.width, analysis.height),
     [frames, analysis.width, analysis.height])
   const [side, setSide] = useState(null)
-  const activeSide = side ?? report?.preferredSide
-  const coaching = useMemo(() => liftCoachReport(frames, analysis, movement, activeSide),
-    [frames, analysis, movement, activeSide])
+  const coachingBySide = useMemo(() => ({
+    left: liftCoachReport(frames, analysis, movement, 'left'),
+    right: liftCoachReport(frames, analysis, movement, 'right'),
+  }), [frames, analysis, movement])
+  const preferredSide = report?.preferredSide
+  const otherSide = preferredSide === 'left' ? 'right' : 'left'
+  const activeSide = side ?? (coachingBySide[preferredSide] || !coachingBySide[otherSide] ? preferredSide : otherSide)
+  const coaching = coachingBySide[activeSide]
   const barSpeed = markedBarSpeed(analysis)
   if (!report) {
     return analysis.points?.length >= 3 ? (

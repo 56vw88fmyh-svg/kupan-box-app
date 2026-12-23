@@ -37,6 +37,7 @@ function motionSegments(frames, side, width, height) {
       trunk: angles.trunk,
       elbow: angles.elbow,
       shoulder: angles.shoulder,
+      ankle: angles.ankle,
       wristAboveShoulder: (shoulder.y - wrist.y) * height / scale,
       wristHeight: (ankle.y - wrist.y) * height / scale,
       hipHeight: (ankle.y - hip.y) * height / scale,
@@ -55,7 +56,8 @@ function motionSegments(frames, side, width, height) {
     const smoothed = { ...sample }
     if (raw[index - 1] && raw[index + 1]) {
       Object.keys(sample).filter((key) => key !== 'time').forEach((key) => {
-        smoothed[key] = median([raw[index - 1][key], sample[key], raw[index + 1][key]])
+        const neighbors = [raw[index - 1][key], sample[key], raw[index + 1][key]]
+        if (neighbors.every(Number.isFinite)) smoothed[key] = median(neighbors)
       })
     }
     smoothed.extension = (smoothed.knee + smoothed.hip) / 2
@@ -78,7 +80,7 @@ function findLift(segments, jerk, overhead) {
       if (!lower.length) continue
       const startKey = jerk ? 'knee' : 'wristHeight'
       const lowest = min(lower, startKey)
-      const start = lower.findLast((item) => item[startKey] <= lowest[startKey] + (jerk ? 2 : 0.03))
+      const start = lower.filter((item) => item[startKey] <= lowest[startKey] + (jerk ? 2 : 0.03)).at(-1)
       const fromStart = samples.indexOf(start)
       const drive = samples.slice(fromStart, Math.min(samples.length, reachIndex + 4))
       const peak = max(drive, 'extension')
@@ -115,6 +117,7 @@ function peakExtensionSpeed(samples, key) {
 }
 
 const observation = (title, detail, tip, sample) => ({ title, detail, tip, time: sample?.time ?? null })
+const ankleDetail = (sample) => Number.isFinite(sample.ankle) ? ` · tobillo ${round(sample.ankle)}°` : ''
 
 function reviewLift(lift, movement) {
   const jerk = movement === 'jerk'
@@ -127,7 +130,7 @@ function reviewLift(lift, movement) {
   const positives = []
   const phases = [
     { label: jerk ? 'Dip' : hang ? 'Inicio desde hang' : 'Inicio del tirón', time: start.time,
-      detail: `Rodilla ${round(start.knee)}° · cadera ${round(start.hip)}° · tronco ${round(start.trunk)}° respecto de la vertical`,
+      detail: `Rodilla ${round(start.knee)}° · cadera ${round(start.hip)}°${ankleDetail(start)} · tronco ${round(start.trunk)}° respecto de la vertical`,
       cue: jerk ? 'Flexiona con el peso repartido en los pies y el tronco alto.'
         : hang ? 'Mantén tensión en la espalda y presión en los pies al salir del hang.'
           : 'Empuja el suelo y mantén la barra próxima al cuerpo durante la salida.' },
@@ -172,7 +175,7 @@ function reviewLift(lift, movement) {
     phases.push({
       label: 'Recepción',
       time: catchSample.time,
-      detail: `Rodilla ${round(catchSample.knee)}° · cadera ${round(catchSample.hip)}° · codo ${round(catchSample.elbow)}°`,
+      detail: `Rodilla ${round(catchSample.knee)}° · cadera ${round(catchSample.hip)}°${ankleDetail(catchSample)} · tronco ${round(catchSample.trunk)}° respecto de la vertical · codo ${round(catchSample.elbow)}°`,
       cue: overhead ? 'Recibe con brazos firmes y controla la posición al caer.' : 'Recibe con los codos altos y el pecho firme.',
     })
     if (overhead && catchSample.elbow < 150) {
