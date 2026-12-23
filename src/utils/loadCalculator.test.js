@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { calculateBarLoad, loadAmount } from './loadCalculator.js'
+import { calculateBarLoad, loadAmount, plateOptions } from './loadCalculator.js'
 import { formatWeight, weightInKg } from './weightUnits.js'
 
 const kgBar = { weight: 20, unit: 'kg' }
 const lbBar = { weight: 35, unit: 'lb' }
 const plate = (weight, unit, pairs = 1) => ({ weight, unit, pairs })
+
+test('uses the KUPAN inventory and includes the 1 kg and 1.5 kg discs', () => {
+  assert.deepEqual(Object.fromEntries(plateOptions.map(({ weight, unit, pairs }) => [`${weight} ${unit}`, pairs])), {
+    '45 lb': 8, '35 lb': 8, '25 lb': 8, '15 lb': 10, '10 lb': 10,
+    '2.5 kg': 2, '2 kg': 2, '1.5 kg': 2, '1 kg': 2,
+  })
+  for (const weight of [1, 1.5]) {
+    const result = calculateBarLoad(kgBar.weight + weight * 2, kgBar, plateOptions)
+    assert.equal(result.exact, true)
+    assert.deepEqual(result.plates, [{ weight, unit: 'kg', quantity: 1 }])
+  }
+})
 
 test('converts a single source weight and accepts decimal commas', () => {
   assert.equal(formatWeight(weightInKg(255, 'lb')), '115,67 kg')
