@@ -11,8 +11,15 @@ export const barOptions = [
 ]
 
 export const plateOptions = [
-  ...[45, 35, 25, 15, 10, 5, 2.5].map((weight) => ({ weight, unit: 'lb', pairs: weight >= 10 ? 2 : 0 })),
-  ...[25, 20, 15, 10, 5, 2.5, 2, 1.25].map((weight) => ({ weight, unit: 'kg', pairs: 0 })),
+  { weight: 45, unit: 'lb', pairs: 8 },
+  { weight: 35, unit: 'lb', pairs: 8 },
+  { weight: 25, unit: 'lb', pairs: 8 },
+  { weight: 15, unit: 'lb', pairs: 10 },
+  { weight: 10, unit: 'lb', pairs: 10 },
+  { weight: 2.5, unit: 'kg', pairs: 2 },
+  { weight: 2, unit: 'kg', pairs: 2 },
+  { weight: 1.5, unit: 'kg', pairs: 2 },
+  { weight: 1, unit: 'kg', pairs: 2 },
 ]
 
 export function loadAmount(value, max) {

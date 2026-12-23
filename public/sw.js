@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v20261223-load-calculator'
+const CACHE_VERSION = 'v20261223-load-contrast-stock'
 const HOST_CACHE_PREFIX = `wl-${self.location.hostname.replace(/[^a-z0-9-]/gi, '-')}`
 const STATIC_CACHE = `${HOST_CACHE_PREFIX}-static-${CACHE_VERSION}`
 const HTML_CACHE = `${HOST_CACHE_PREFIX}-html-${CACHE_VERSION}`
