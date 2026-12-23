@@ -687,14 +687,35 @@ textarea {
 .k-app-main [role="tabpanel"] { min-width: 0; }
 .k-app-main :is(input,select,textarea) { min-width: 0; }
 
+:where(select.k-input),
 .k-lifts .k-input {
   min-height: 2.75rem;
   padding: .5rem .75rem;
   border: 1px solid rgb(255 255 255 / 25%);
   border-radius: .65rem;
-  background: var(--bg-primary);
+  background-color: var(--bg-primary);
   color: var(--text-primary);
   font-size: 1rem;
+}
+
+select.k-input {
+  color-scheme: dark;
+  padding-inline-end: 2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-primary) 50%),
+    linear-gradient(135deg, var(--text-primary) 50%, transparent 50%);
+  background-position: right 1rem center, right .75rem center;
+  background-size: .25rem .25rem;
+  background-repeat: no-repeat;
+}
+
+select.k-input option {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+select.k-input:focus-visible {
+  outline: 2px solid var(--brand-sand);
+  outline-offset: 2px;
 }
 
 .k-app-main :is(p,h1,h2,h3) { overflow-wrap: anywhere; }
